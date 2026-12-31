@@ -82,6 +82,17 @@ enum IntentKind {
 
   /// Takes back the asker's last move, if the last move was theirs.
   undo,
+
+  /// Uses ability [PlaytestIntent.cards]`[0]` of the asker's card
+  /// [PlaytestIntent.card], paying cost option `cards[1]` (-1 for none),
+  /// answering prompt [PlaytestIntent.amount] if it fired.
+  useAbility,
+
+  /// Lets prompt [PlaytestIntent.amount] go unused.
+  skipAbility,
+
+  /// Puts away used prompt [PlaytestIntent.amount], its effect carried out.
+  finishAbility,
 }
 
 /// One request, named and with its arguments.

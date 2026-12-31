@@ -9,6 +9,8 @@ import '../games/game_definition.dart';
 import '../games/games.dart';
 import '../models/card_definition.dart';
 import '../models/deck.dart';
+import '../playtest/abilities.dart';
+import '../playtest/ability_desk.dart';
 import '../playtest/order_tokens.dart';
 import '../playtest/playtest_controller.dart';
 import '../playtest/playtest_engine.dart';
@@ -154,6 +156,13 @@ class _PlaytestScreenState extends State<PlaytestScreen> {
                               : 'Nothing to undo',
                           icon: const Icon(Icons.undo),
                           onPressed: game.canUndo ? game.undo : null,
+                        ),
+                      if (game.stage != PlaytestStage.mulligan)
+                        IconButton(
+                          key: const ValueKey('abilities'),
+                          tooltip: 'Use an [ACT] ability',
+                          icon: const Icon(Icons.bolt_outlined),
+                          onPressed: () => showActSheet(context, game),
                         ),
                       IconButton(
                         tooltip: 'Game log',
@@ -592,6 +601,8 @@ class _Board extends StatelessWidget {
     return Column(
       children: [
         Expanded(child: wide ? _wide() : _stacked()),
+        // What a card's ability is waiting on, the moment it fires.
+        if (game.prompts.isNotEmpty) AbilityBar(game: game),
         _Hand(game: game),
         _Controls(game: game),
       ],
@@ -5911,4 +5922,269 @@ class OrderTokenPicker extends StatelessWidget {
       ),
     ).whenComplete(controller.dispose);
   }
+}
+
+// ----------------------------------------------------------------- abilities
+
+/// The colour an ability prompt is drawn in.
+const _abilityColour = Color(0xFFB79CFF);
+
+/// The ability that has fired, at the moment it fires: its text, what it
+/// costs, Use and Skip. Used, it stays up with what it does, for the player
+/// to carry out, until they say it is done. Several waiting show one at a
+/// time, oldest first.
+class AbilityBar extends StatelessWidget {
+  const AbilityBar({super.key, required this.game});
+
+  final PlaytestController game;
+
+  @override
+  Widget build(BuildContext context) {
+    final prompt = game.prompts.first;
+    final ability = prompt.ability;
+    final more = game.prompts.length - 1;
+    return Container(
+      key: const ValueKey('ability-bar'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      decoration: const BoxDecoration(
+        color: AppColors.surfaceAlt,
+        border: Border(top: BorderSide(color: _abilityColour, width: 2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.bolt, size: 16, color: _abilityColour),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  '${prompt.sideName}: ${prompt.moment}'
+                  '${ability.oncePerTurn ? ' · 1/Turn' : ''}'
+                  '${more > 0 ? '  (+$more more)' : ''}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: AppColors.text,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          GestureDetector(
+            onTap: () => _showAbilityText(context, prompt),
+            child: Text(
+              prompt.paid
+                  ? '${prompt.paidWith == null ? 'Used' : 'Paid ${prompt.paidWith}'}'
+                        '. Now carry out: ${ability.body}'
+                  : ability.text,
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
+            ),
+          ),
+          Wrap(
+            spacing: 6,
+            children: [
+              if (prompt.paid)
+                FilledButton.tonal(
+                  key: const ValueKey('ability-done'),
+                  onPressed: () => game.finishPrompt(prompt),
+                  child: const Text('Done'),
+                )
+              else ...[
+                if (ability.costs.isEmpty)
+                  FilledButton.tonal(
+                    key: const ValueKey('ability-use'),
+                    onPressed: () =>
+                        game.useAbility(prompt.card, ability, prompt: prompt),
+                    child: const Text('Use'),
+                  ),
+                for (final (i, option) in ability.costs.indexed)
+                  FilledButton.tonal(
+                    key: ValueKey('ability-use-$i'),
+                    onPressed: game.canPay(prompt.card, option)
+                        ? () => game.useAbility(
+                            prompt.card,
+                            ability,
+                            option: option,
+                            prompt: prompt,
+                          )
+                        : null,
+                    child: Text(costLabel(option)),
+                  ),
+                TextButton(
+                  key: const ValueKey('ability-skip'),
+                  onPressed: () => game.skipPrompt(prompt),
+                  child: const Text('Skip'),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A cost as a button says it: "Pay CB1 + SB1", with what is left to pay by
+/// hand after it.
+String costLabel(CostOption option) {
+  final paid = [
+    if (option.counterBlast > 0) 'CB${option.counterBlast}',
+    if (option.soulBlast > 0) 'SB${option.soulBlast}',
+    if (option.energyBlast > 0) 'EB${option.energyBlast}',
+    if (option.restSelf) 'rest it',
+    if (option.retireSelf) 'retire it',
+    if (option.selfToSoul) 'into soul',
+    if (option.bindSelf) 'bind it',
+  ];
+  final byHand = option.byHand.isEmpty
+      ? ''
+      : ' (+ ${option.byHand.join(', ')})';
+  return paid.isEmpty ? 'Use$byHand' : 'Pay ${paid.join(' + ')}$byHand';
+}
+
+void _showAbilityText(BuildContext context, AbilityPrompt prompt) {
+  showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: AppColors.surface,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (_) => SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _CardHeading(card: prompt.card),
+            const SizedBox(height: 10),
+            Text(
+              prompt.ability.text,
+              style: const TextStyle(color: AppColors.text, fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// Every [ACT] ability either player could use now, by card. Using one pays
+/// its cost and puts it up in the ability bar, with what it does.
+void showActSheet(BuildContext context, PlaytestController game) {
+  showModalBottomSheet<void>(
+    context: context,
+    backgroundColor: AppColors.surface,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheetContext) => SafeArea(
+      child: DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        builder: (_, scrollController) => ListenableBuilder(
+          listenable: game,
+          builder: (_, _) {
+            final sides = [game.state.active, game.state.inactive];
+            return ListView(
+              key: const ValueKey('act-sheet'),
+              controller: scrollController,
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+              children: [
+                const SectionHeader(
+                  title: '[ACT] abilities',
+                  caption:
+                      'Every [ACT] ability on the board, in the soul, the drop '
+                      'zone and the order zone, where its card can use it '
+                      'from. Using one pays its cost; what it does is yours to '
+                      'carry out.',
+                ),
+                for (final side in sides) ...[
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12, bottom: 4),
+                    child: Text(
+                      side.name.toUpperCase(),
+                      style: const TextStyle(
+                        color: AppColors.textFaint,
+                        fontSize: 11,
+                        letterSpacing: 0.6,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (game.actsOf(side).isEmpty)
+                    const Text(
+                      'None to use right now.',
+                      style: TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                  for (final (card, ability, zone) in game.actsOf(side)) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      '${card.name} · $zone'
+                      '${ability.oncePerTurn ? ' · 1/Turn' : ''}',
+                      style: const TextStyle(
+                        color: AppColors.text,
+                        fontWeight: FontWeight.w700,
+                        fontSize: 13,
+                      ),
+                    ),
+                    Text(
+                      ability.body,
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppColors.textMuted,
+                        fontSize: 12,
+                      ),
+                    ),
+                    Wrap(
+                      spacing: 6,
+                      children: [
+                        if (ability.costs.isEmpty)
+                          TextButton(
+                            key: ValueKey(
+                              'act-${card.instanceId}-${ability.index}',
+                            ),
+                            onPressed: () {
+                              game.useAbility(card, ability);
+                              Navigator.of(sheetContext).pop();
+                            },
+                            child: const Text('Use'),
+                          ),
+                        for (final (i, option) in ability.costs.indexed)
+                          TextButton(
+                            key: ValueKey(
+                              'act-${card.instanceId}-${ability.index}-$i',
+                            ),
+                            onPressed: game.canPay(card, option)
+                                ? () {
+                                    game.useAbility(
+                                      card,
+                                      ability,
+                                      option: option,
+                                    );
+                                    Navigator.of(sheetContext).pop();
+                                  }
+                                : null,
+                            child: Text(costLabel(option)),
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  );
 }

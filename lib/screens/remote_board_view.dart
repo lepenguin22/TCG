@@ -9,12 +9,15 @@ import '../playtest/net/playtest_intent.dart';
 import '../playtest/net/playtest_wire.dart';
 import '../playtest/net/remote_board.dart';
 import '../playtest/playtest_engine.dart' show PlaytestEngine;
+import '../playtest/abilities.dart';
+import '../playtest/ability_desk.dart';
 import '../playtest/order_tokens.dart';
 import '../playtest/playtest_state.dart';
 import '../theme.dart';
 import '../widgets/card_image.dart';
 import '../widgets/table_cards.dart';
-import 'playtest_screen.dart' show MarkerBadge, OrderTokenPicker, phaseColor;
+import 'playtest_screen.dart'
+    show MarkerBadge, OrderTokenPicker, costLabel, phaseColor;
 
 /// The board of a game being played on another device.
 ///
@@ -326,6 +329,8 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
             ),
           ),
         ),
+        // What one of your cards' abilities is waiting on.
+        if (snapshot.prompts.isNotEmpty) _abilityBar(snapshot.prompts.first),
         _Hand(snapshot: snapshot, board: board, onTap: (id) => _handSheet(id)),
         _controls(),
       ],
@@ -467,6 +472,18 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
       );
     }
 
+    // Your [ACT] abilities, wherever their cards are.
+    if (snapshot.winnerName == null && _acts().isNotEmpty) {
+      children.insert(
+        0,
+        IconButton(
+          key: const ValueKey('remote-acts'),
+          tooltip: 'Use an [ACT] ability',
+          icon: const Icon(Icons.bolt_outlined),
+          onPressed: _actSheet,
+        ),
+      );
+    }
     // Taking back your own last move, for a misclick. The device running
     // the game says whether the last move was yours.
     if (snapshot.canUndo) {
@@ -512,6 +529,188 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
         ],
       ),
     );
+  }
+
+  // ------------------------------------------------------------ abilities
+
+  /// The ability [prompt] is about, read off its card's face.
+  (GameCard, CardAbility)? _abilityOf(int cardId, int index) {
+    final card = board.cardOf(cardId);
+    if (card == null) return null;
+    final ability = AbilityDesk.abilitiesFor(card)
+        .where((a) => a.index == index)
+        .firstOrNull;
+    return ability == null ? null : (card, ability);
+  }
+
+  /// Whether [option] looks payable from what this device can see. The
+  /// device running the game decides.
+  bool _looksPayable(CostOption option) {
+    final me = snapshot.me;
+    final faceUp = me.damageIds.length - me.spentDamage.length;
+    return faceUp >= option.counterBlast &&
+        me.soulIds.length >= option.soulBlast &&
+        me.energy >= option.energyBlast;
+  }
+
+  void _use(int cardId, CardAbility ability, int option, {int prompt = 0}) =>
+      ask(
+        PlaytestIntent(
+          IntentKind.useAbility,
+          card: cardId,
+          cards: [ability.index, option],
+          amount: prompt,
+        ),
+      );
+
+  Widget _abilityBar(PromptSnapshot prompt) {
+    final found = _abilityOf(prompt.cardId, prompt.ability);
+    final ability = found?.$2;
+    final more = snapshot.prompts.length - 1;
+    return Container(
+      key: const ValueKey('remote-ability-bar'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      decoration: const BoxDecoration(
+        color: AppColors.surfaceAlt,
+        border: Border(top: BorderSide(color: Color(0xFFB79CFF), width: 2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            '${prompt.moment}'
+            '${(ability?.oncePerTurn ?? false) ? ' · 1/Turn' : ''}'
+            '${more > 0 ? '  (+$more more)' : ''}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.text,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            prompt.paid
+                ? '${prompt.paidWith == null ? 'Used' : 'Paid ${prompt.paidWith}'}'
+                      '. Now carry out: ${ability?.body ?? ''}'
+                : ability?.text ?? '',
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
+          ),
+          Wrap(
+            spacing: 6,
+            children: [
+              if (prompt.paid)
+                FilledButton.tonal(
+                  key: const ValueKey('remote-ability-done'),
+                  onPressed: () => ask(
+                    PlaytestIntent(IntentKind.finishAbility, amount: prompt.id),
+                  ),
+                  child: const Text('Done'),
+                )
+              else if (ability != null) ...[
+                if (ability.costs.isEmpty)
+                  FilledButton.tonal(
+                    key: const ValueKey('remote-ability-use'),
+                    onPressed: () =>
+                        _use(prompt.cardId, ability, -1, prompt: prompt.id),
+                    child: const Text('Use'),
+                  ),
+                for (final (i, option) in ability.costs.indexed)
+                  FilledButton.tonal(
+                    key: ValueKey('remote-ability-use-$i'),
+                    onPressed: _looksPayable(option)
+                        ? () =>
+                              _use(prompt.cardId, ability, i, prompt: prompt.id)
+                        : null,
+                    child: Text(costLabel(option)),
+                  ),
+                TextButton(
+                  key: const ValueKey('remote-ability-skip'),
+                  onPressed: () => ask(
+                    PlaytestIntent(IntentKind.skipAbility, amount: prompt.id),
+                  ),
+                  child: const Text('Skip'),
+                ),
+              ],
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Your [ACT] abilities this device can see, where their cards can use
+  /// them from, less the [1/Turn] ones spent.
+  List<(int, CardAbility, String)> _acts() {
+    final me = snapshot.me;
+    final places = <(int, String)>[
+      for (final entry in me.units.entries) ...[
+        (entry.value.cardId, entry.key == Circle.vanguard ? 'VC' : 'RC'),
+        if (entry.value.legionMateId != null) (entry.value.legionMateId!, 'VC'),
+      ],
+      for (final id in me.soulIds) (id, 'Soul'),
+      for (final id in me.dropIds) (id, 'Drop'),
+      for (final id in me.handIds) (id, 'Hand'),
+      for (final id in me.orderZoneIds) (id, 'Order Zone'),
+    ];
+    final spent = snapshot.spentAbilities.toSet();
+    return [
+      for (final (id, zone) in places)
+        if (board.cardOf(id) case final card?)
+          for (final ability in AbilityDesk.abilitiesFor(card))
+            if (ability.isAct &&
+                (ability.zones.isEmpty
+                    ? zone == 'VC' || zone == 'RC'
+                    : ability.worksFrom(zone)) &&
+                !(ability.oncePerTurn &&
+                    spent.contains('$id:${ability.index}')))
+              (id, ability, zone),
+    ];
+  }
+
+  Future<void> _actSheet() async {
+    await _sheet([
+      const Text(
+        '[ACT] abilities',
+        style: TextStyle(
+          color: AppColors.text,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+      for (final (id, ability, zone) in _acts()) ...[
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            '${board.cardOf(id)?.name ?? 'A card'} · $zone'
+            '${ability.oncePerTurn ? ' · 1/Turn' : ''}\n${ability.body}',
+            maxLines: 4,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: AppColors.textMuted, fontSize: 12),
+          ),
+        ),
+        if (ability.costs.isEmpty)
+          _Action(
+            key: ValueKey('remote-act-$id-${ability.index}'),
+            icon: Icons.bolt,
+            label: 'Use',
+            onTap: () => _use(id, ability, -1),
+          ),
+        for (final (i, option) in ability.costs.indexed)
+          if (_looksPayable(option))
+            _Action(
+              key: ValueKey('remote-act-$id-${ability.index}-$i'),
+              icon: Icons.bolt,
+              label: costLabel(option),
+              onTap: () => _use(id, ability, i),
+            ),
+      ],
+    ]);
   }
 
   // -------------------------------------------------------------- the sheets

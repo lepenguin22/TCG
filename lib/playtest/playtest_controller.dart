@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart';
 import '../models/card_definition.dart';
 import '../models/deck.dart';
 import '../store/deck_store.dart';
+import 'abilities.dart';
+import 'ability_desk.dart';
 import 'playtest_engine.dart';
 import 'playtest_state.dart';
 
@@ -157,15 +159,109 @@ class PlaytestController extends ChangeNotifier {
   void _sync() {
     engine.clearLeftTokens();
     if (state.isOver) stage = PlaytestStage.over;
+    // The openings set nothing off: the game has not started.
+    if (stage == PlaytestStage.mulligan) {
+      engine.moments.clear();
+    } else {
+      abilities.collect(state, engine.moments);
+    }
     _record();
     notifyListeners();
   }
+
+  // ---------------------------------------------------------------- abilities
+
+  /// The board's view of every card's abilities: which [AUTO] ones have
+  /// fired and wait for an answer, and which [1/Turn] ones are spent.
+  final AbilityDesk abilities = AbilityDesk();
+
+  List<AbilityPrompt> get prompts => abilities.prompts;
+
+  PlaytestSide? _sideNamed(String name) => state.you.name == name
+      ? state.you
+      : state.opponent.name == name
+      ? state.opponent
+      : null;
+
+  /// The side [card] is on, anywhere an ability can be.
+  PlaytestSide? ownerOf(GameCard card) {
+    for (final side in [state.you, state.opponent]) {
+      if (placeOf(side, card, attack: state.attack) != null) return side;
+    }
+    return null;
+  }
+
+  /// Whether [option] can be paid for [card]'s ability now.
+  bool canPay(GameCard card, CostOption option) {
+    final side = ownerOf(card);
+    return side != null && AbilityDesk.canPay(side, card, option);
+  }
+
+  /// Uses [ability] of [card]: pays [option], if it has a cost, and marks a
+  /// [1/Turn] ability spent. What it does is the player's to carry out; the
+  /// prompt stays up, paid, with the ability's text, until they say it is
+  /// done. Answers [prompt] if it came from one; an [ACT] makes its own.
+  void useAbility(
+    GameCard card,
+    CardAbility ability, {
+    CostOption? option,
+    AbilityPrompt? prompt,
+  }) {
+    final side = prompt == null ? ownerOf(card) : _sideNamed(prompt.sideName);
+    if (side == null) return;
+    if (option != null && !engine.costPayer.pay(side, card, option)) {
+      return;
+    }
+    abilities.markUsed(state, card, ability);
+    state.note(
+      '${side.name} uses ${card.name}\u2019s ability'
+      '${option == null ? '' : ', paying ${option.text}'}.',
+      by: side,
+    );
+    final shown =
+        prompt ??
+        AbilityPrompt(
+          id: -DateTime.now().microsecondsSinceEpoch,
+          sideName: side.name,
+          card: card,
+          ability: ability,
+          moment: '${card.name} \u2014 used',
+        );
+    shown
+      ..paid = true
+      ..paidWith = option?.text;
+    if (prompt == null) abilities.prompts.add(shown);
+    _sync();
+  }
+
+  /// Lets an [AUTO] ability go unused.
+  void skipPrompt(AbilityPrompt prompt) {
+    abilities.drop(prompt);
+    notifyListeners();
+  }
+
+  /// Puts away a used ability, its effect carried out.
+  void finishPrompt(AbilityPrompt prompt) {
+    abilities.drop(prompt);
+    notifyListeners();
+  }
+
+  /// The [ACT] abilities [side] could use now.
+  List<(GameCard, CardAbility, String)> actsOf(PlaytestSide side) =>
+      abilities.acts(state, side);
 
   // ---------------------------------------------------------------------- undo
 
   /// The game after each change, oldest first, for taking a misclick back.
   /// The last is the game as it stands.
-  final List<({GameMemento memento, PlaytestStage stage})> _history = [];
+  final List<
+    ({
+      GameMemento memento,
+      PlaytestStage stage,
+      ({Set<String> used, int turn}) spent,
+    })
+  >
+  _history = [];
 
   /// How many steps back undo can go.
   static const undoLimit = 200;
@@ -178,10 +274,11 @@ class PlaytestController extends ChangeNotifier {
     final last = _history.lastOrNull;
     if (last != null &&
         last.stage == stage &&
-        last.memento.fingerprint == memento.fingerprint) {
+        last.memento.fingerprint == memento.fingerprint &&
+        last.spent.used.length == abilities.spent.used.length) {
       return;
     }
-    _history.add((memento: memento, stage: stage));
+    _history.add((memento: memento, stage: stage, spent: abilities.spent));
     if (_history.length > undoLimit + 1) _history.removeAt(0);
   }
 
@@ -200,6 +297,11 @@ class PlaytestController extends ChangeNotifier {
     _history.removeLast();
     final back = _history.last;
     back.memento.restoreInto(state);
+    // What fired belonged to the game being taken back.
+    abilities
+      ..clear()
+      ..spent = back.spent;
+    engine.moments.clear();
     stage = back.stage;
     holding = null;
     selectedAttacker = null;

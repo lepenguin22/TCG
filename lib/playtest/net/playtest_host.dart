@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import '../../models/card_definition.dart';
+import '../ability_desk.dart';
 import '../order_tokens.dart';
 import '../playtest_engine.dart';
 import '../playtest_state.dart';
@@ -121,7 +122,27 @@ class PlaytestHost {
 
   /// The game after each move, oldest first, with who made the move. The
   /// last is the game as it stands.
-  final List<({GameMemento memento, String? by})> _history = [];
+  final List<
+    ({GameMemento memento, String? by, ({Set<String> used, int turn}) spent})
+  >
+  _history = [];
+
+  /// Every card's abilities: which have fired for whom, and which [1/Turn]
+  /// ones are spent.
+  final AbilityDesk abilities = AbilityDesk();
+
+  List<PromptSnapshot> _promptsFor(PlaytestSide side) => [
+    for (final prompt in abilities.prompts)
+      if (prompt.sideName == side.name)
+        PromptSnapshot(
+          id: prompt.id,
+          cardId: prompt.card.instanceId,
+          ability: prompt.ability.index,
+          moment: prompt.moment,
+          paid: prompt.paid,
+          paidWith: prompt.paidWith,
+        ),
+  ];
 
   /// Whether [side] may take back the last move: only their own, so one
   /// player's misclick is never the other player's to undo for them -- nor
@@ -133,11 +154,17 @@ class PlaytestHost {
     if (state.phase == PlaytestPhase.mulligan) return;
     final memento = GameMemento.of(state);
     final last = _history.lastOrNull;
-    if (last != null && last.memento.fingerprint == memento.fingerprint) {
+    if (last != null &&
+        last.memento.fingerprint == memento.fingerprint &&
+        last.spent.used.length == abilities.spent.used.length) {
       return;
     }
     // The first board after the openings belongs to nobody.
-    _history.add((memento: memento, by: last == null ? null : side.name));
+    _history.add((
+      memento: memento,
+      by: last == null ? null : side.name,
+      spent: abilities.spent,
+    ));
     if (_history.length > 201) _history.removeAt(0);
   }
 
@@ -153,7 +180,15 @@ class PlaytestHost {
     if (transport == null || !transport.isOpen) return;
     transport.send({
       'type': 'snapshot',
-      'snapshot': snapshotFor(state, side, canUndo: canUndo(side)).toJson(),
+      'snapshot': snapshotFor(
+        state,
+        side,
+        canUndo: canUndo(side),
+        prompts: _promptsFor(side),
+        spentAbilities: abilities.spentOn([
+          for (final place in placesOf(side, attack: state.attack)) place.card,
+        ]),
+      ).toJson(),
     });
   }
 
@@ -199,6 +234,10 @@ class PlaytestHost {
       IntentKind.fromAutoMod,
       // Taking back a misclick made while guarding, on the other turn.
       IntentKind.undo,
+      // A defender's abilities fire on the attacker's turn.
+      IntentKind.useAbility,
+      IntentKind.skipAbility,
+      IntentKind.finishAbility,
     };
     final needsTurn = !offTurn.contains(intent.kind);
     final mulliganing = state.phase == PlaytestPhase.mulligan;
@@ -258,9 +297,71 @@ class PlaytestHost {
         }
         _history.removeLast();
         _history.last.memento.restoreInto(state);
+        abilities
+          ..clear()
+          ..spent = _history.last.spent;
+        engine.moments.clear();
         engine.clearLeftTokens();
         broadcast();
         return;
+      case IntentKind.useAbility:
+        final place = placesOf(
+          side,
+          attack: state.attack,
+        ).where((p) => p.card.instanceId == intent.card).firstOrNull;
+        final which = intent.cards ?? const [];
+        if (place == null || which.isEmpty) {
+          return _refuse(side, 'no such card of yours');
+        }
+        final ability = AbilityDesk.abilitiesFor(place.card)
+            .where((a) => a.index == which.first)
+            .firstOrNull;
+        if (ability == null) return _refuse(side, 'no such ability');
+        final prompt = abilities.prompts
+            .where((p) => p.id == intent.amount && p.sideName == side.name)
+            .firstOrNull;
+        if (prompt == null &&
+            !(ability.isAct &&
+                abilities
+                    .acts(state, side)
+                    .any((a) => a.$1 == place.card && a.$2 == ability))) {
+          return _refuse(side, 'that ability is not waiting to be used');
+        }
+        final optionIndex = which.length > 1 ? which[1] : -1;
+        final option = optionIndex >= 0 && optionIndex < ability.costs.length
+            ? ability.costs[optionIndex]
+            : null;
+        if (option == null && ability.costs.isNotEmpty) {
+          return _refuse(side, 'which cost?');
+        }
+        if (option != null && !engine.costPayer.pay(side, place.card, option)) {
+          return _refuse(side, 'the cost cannot be paid');
+        }
+        abilities.markUsed(state, place.card, ability);
+        state.note(
+          '${side.name} uses ${place.card.name}\u2019s ability'
+          '${option == null ? '' : ', paying ${option.text}'}.',
+          by: side,
+        );
+        final shown =
+            prompt ??
+            AbilityPrompt(
+              id: abilities.takeId(),
+              sideName: side.name,
+              card: place.card,
+              ability: ability,
+              moment: '${place.card.name} \u2014 used',
+            );
+        shown
+          ..paid = true
+          ..paidWith = option?.text;
+        if (prompt == null) abilities.prompts.add(shown);
+      case IntentKind.skipAbility || IntentKind.finishAbility:
+        final prompt = abilities.prompts
+            .where((p) => p.id == intent.amount && p.sideName == side.name)
+            .firstOrNull;
+        if (prompt == null) return _refuse(side, 'no such prompt');
+        abilities.drop(prompt);
       case IntentKind.callToken:
         final circle = intent.circle;
         final everyEmpty = intent.amount == 1;
@@ -554,6 +655,11 @@ class PlaytestHost {
         engine.addDrive(side, circle, intent.amount ?? 0);
     }
     engine.clearLeftTokens();
+    if (state.phase == PlaytestPhase.mulligan) {
+      engine.moments.clear();
+    } else {
+      abilities.collect(state, engine.moments);
+    }
     _record(side);
     broadcast();
   }

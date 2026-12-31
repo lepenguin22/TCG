@@ -5,6 +5,7 @@ import '../games/vanguard/vanguard_data.dart';
 import '../models/card_definition.dart';
 import '../models/deck.dart';
 import '../store/deck_store.dart';
+import 'ability_desk.dart';
 import 'order_tokens.dart';
 import 'playtest_state.dart';
 
@@ -33,6 +34,44 @@ class PlaytestEngine {
 
   final PlaytestState state;
   final Random _random;
+
+  /// What has happened that a card's [AUTO] ability could be waiting for,
+  /// since whoever reads these last emptied the list.
+  final List<BoardMoment> moments = [];
+
+  void _moment(
+    MomentKind kind,
+    PlaytestSide side, {
+    GameCard? card,
+    Circle? circle,
+    GameCard? other,
+    bool vsVanguard = false,
+    PlaytestPhase? phase,
+  }) => moments.add(
+    BoardMoment(
+      kind,
+      side,
+      card: card,
+      circle: circle,
+      other: other,
+      vsVanguard: vsVanguard,
+      phase: phase,
+    ),
+  );
+
+  /// The moves a cost is paid with, for the ability desk.
+  CostPayer get costPayer => CostPayer(
+    counterBlast: counterBlast,
+    soulBlast: soulBlast,
+    energyBlast: (side, count) => setEnergy(side, side.energy - count),
+    rest: (side, circle) {
+      if (!(side.field[circle]?.rested ?? true)) toggleRest(side, circle);
+    },
+    retire: retire,
+    unitToSoul: unitToSoul,
+    handToSoul: handToSoul,
+    bind: bindCard,
+  );
 
   /// Every card ever dealt gets a number, so two copies of one card are
   /// separate pieces on the board.
@@ -214,6 +253,7 @@ class PlaytestEngine {
     _draw(side);
     if (_checkForEnd()) return;
     state.phase = PlaytestPhase.ride;
+    _moment(MomentKind.phase, side, phase: PlaytestPhase.ride);
 
     // "[AUTO]:At the beginning of your ride phase, [Energy-Charge 3]." Only
     // once the crest is in the crest zone, which it is not on turn one --
@@ -323,8 +363,10 @@ class PlaytestEngine {
     switch (state.phase) {
       case PlaytestPhase.ride:
         state.phase = PlaytestPhase.main;
+        _moment(MomentKind.phase, state.active, phase: PlaytestPhase.main);
       case PlaytestPhase.main:
         state.phase = PlaytestPhase.battle;
+        _moment(MomentKind.phase, state.active, phase: PlaytestPhase.battle);
       case PlaytestPhase.battle:
         state.phase = PlaytestPhase.end;
       case PlaytestPhase.end:
@@ -336,6 +378,7 @@ class PlaytestEngine {
 
   void endTurn() {
     final side = state.active;
+    _moment(MomentKind.turnEnd, side);
     // A hollowed unit was borrowed for the turn, and the turn is over.
     for (final entry in side.occupied.toList()) {
       if (entry.value.hollowed) {
@@ -465,6 +508,7 @@ class PlaytestEngine {
       side.drop.add(cost);
       paid = ', discarding ${cost.name}';
       side.rideDeck.remove(card);
+      _moment(MomentKind.discarded, side, card: cost);
     } else {
       side.hand.remove(card);
     }
@@ -477,6 +521,10 @@ class PlaytestEngine {
     }
     side.field[Circle.vanguard] = FieldUnit(card);
     state.ridden = true;
+    if (previous != null) {
+      _moment(MomentKind.rodeUpon, side, card: previous.card, other: card);
+    }
+    _moment(MomentKind.placed, side, card: card, circle: Circle.vanguard);
     state.note(
       '${side.name} rides ${card.name} '
       '(grade ${card.grade})${fromRideDeck ? ' from the ride deck' : ''}$paid.',
@@ -584,6 +632,8 @@ class PlaytestEngine {
     side.deck.remove(mate);
     side.deck.shuffle(_random);
     vanguard.legionMate = mate;
+    // The partner is placed on (VC), though not ridden (FAQ).
+    _moment(MomentKind.placed, side, card: mate, circle: Circle.vanguard);
     state.note(
       '${side.name} returns four cards from the drop and D-Legions '
       '${vanguard.card.name} with ${mate.name}.',
@@ -648,6 +698,7 @@ class PlaytestEngine {
     side.faceUpG.remove(card.instanceId);
     side.heart = heart;
     side.field[Circle.vanguard] = FieldUnit(card);
+    _moment(MomentKind.placed, side, card: card, circle: Circle.vanguard);
     state.note(
       '${side.name} strides ${card.name} over ${heart.card.name}, '
       'discarding ${cost.length} to pay for it.',
@@ -879,6 +930,7 @@ class PlaytestEngine {
       );
     }
     side.field[circle] = FieldUnit(card);
+    _moment(MomentKind.placed, side, card: card, circle: circle);
     state.note(
       '${side.name} calls ${card.name} to ${circle.label}'
       '${from == 'hand' ? '' : ' from the $from'}.',
@@ -1051,6 +1103,7 @@ class PlaytestEngine {
     final unit = side.field.remove(circle);
     if (unit == null) return;
     side.drop.add(unit.card);
+    _moment(MomentKind.retired, side, card: unit.card, circle: circle);
     state.note('${side.name} retires ${unit.card.name}.', by: side);
   }
 
@@ -1058,6 +1111,8 @@ class PlaytestEngine {
   void playSetOrder(PlaytestSide side, GameCard card) {
     if (!side.hand.remove(card)) return;
     side.orderZone.add(card);
+    _moment(MomentKind.orderPlayed, side, card: card);
+    _moment(MomentKind.orderZone, side, card: card);
     state.note('${side.name} sets ${card.name} in the order zone.', by: side);
   }
 
@@ -1081,6 +1136,7 @@ class PlaytestEngine {
       );
     }
     side.field[circle] = FieldUnit(card);
+    _moment(MomentKind.placed, side, card: card, circle: circle);
     state.note(
       '${side.name} calls a ${card.name} token to ${circle.label}.',
       by: side,
@@ -1119,6 +1175,7 @@ class PlaytestEngine {
   GameCard placeOrderToken(PlaytestSide side, CardDefinition token) {
     final card = GameCard(_nextInstanceId++, token);
     side.orderZone.add(card);
+    _moment(MomentKind.orderZone, side, card: card);
     state.note(
       '${side.name} puts a ${card.name} token into the order zone.',
       by: side,
@@ -1266,6 +1323,7 @@ class PlaytestEngine {
   void playOrder(PlaytestSide side, GameCard card) {
     side.hand.remove(card);
     side.drop.add(card);
+    _moment(MomentKind.orderPlayed, side, card: card);
     state.note('${side.name} plays ${card.name}.', by: side);
   }
 
@@ -1278,6 +1336,7 @@ class PlaytestEngine {
   void playBlitz(PlaytestSide side, GameCard card, {int shield = 0}) {
     if (!side.hand.remove(card)) return;
     side.drop.add(card);
+    _moment(MomentKind.orderPlayed, side, card: card);
     state.note('${side.name} plays ${card.name} as a blitz order.', by: side);
     if (shield > 0) addShield(side, shield);
   }
@@ -1386,6 +1445,7 @@ class PlaytestEngine {
   void discard(PlaytestSide side, GameCard card) {
     side.hand.remove(card);
     side.drop.add(card);
+    _moment(MomentKind.discarded, side, card: card);
     state.note('${side.name} discards ${card.name}.', by: side);
   }
 
@@ -1450,6 +1510,23 @@ class PlaytestEngine {
     state.attack = pending;
     // A new battle, so the last one's checks come off the trigger zone.
     state.triggerZone.clear();
+    _moment(
+      MomentKind.attacks,
+      side,
+      card: attacker.card,
+      circle: from,
+      vsVanguard: to == Circle.vanguard,
+    );
+    if (booster != null) {
+      _moment(
+        MomentKind.boosts,
+        side,
+        card: booster.card,
+        circle: boosterCircle,
+        other: attacker.card,
+      );
+    }
+    _moment(MomentKind.attacked, foe, card: target.card, circle: to);
     state.note(
       '${side.name} attacks ${target.card.name} with ${attacker.card.name}'
       '${booster == null ? '' : ' boosted by ${booster.card.name}'} '
@@ -1470,6 +1547,7 @@ class PlaytestEngine {
     final defender = state.inactive;
     defender.hand.remove(card);
     pending.guardians.add(card);
+    _moment(MomentKind.guardian, defender, card: card);
     if (card.isSentinel) {
       pending.perfectGuarded = true;
       state.note(
@@ -1650,6 +1728,14 @@ class PlaytestEngine {
       foe.drop.add(card);
     }
 
+    void battleEnd() => _moment(
+      MomentKind.battleEnd,
+      side,
+      card: pending.attacker.card,
+      circle: pending.attackerCircle,
+      other: pending.booster?.card,
+    );
+
     if (!pending.connects) {
       state.note(
         'The attack is stopped '
@@ -1658,8 +1744,18 @@ class PlaytestEngine {
       );
       state.attack = null;
       _endOfBattle();
+      battleEnd();
       return false;
     }
+
+    _moment(
+      MomentKind.hit,
+      side,
+      card: pending.attacker.card,
+      circle: pending.attackerCircle,
+      other: pending.booster?.card,
+      vsVanguard: pending.hitsVanguard,
+    );
 
     if (pending.hitsVanguard) {
       final hits = pending.attacker.critical;
@@ -1674,11 +1770,18 @@ class PlaytestEngine {
     } else {
       foe.field.remove(pending.targetCircle);
       foe.drop.add(pending.target.card);
+      _moment(
+        MomentKind.retired,
+        foe,
+        card: pending.target.card,
+        circle: pending.targetCircle,
+      );
       state.note('${pending.target.card.name} is retired.', by: side);
     }
 
     state.attack = null;
     _endOfBattle();
+    battleEnd();
     _checkForEnd();
     return true;
   }
