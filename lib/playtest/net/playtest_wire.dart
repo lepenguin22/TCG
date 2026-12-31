@@ -416,10 +416,19 @@ class PlaytestSnapshot {
     required this.log,
     required this.winnerName,
     this.canUndo = false,
+    this.prompts = const [],
+    this.spentAbilities = const [],
   });
 
   /// Whether the viewer may take back the last move: it was theirs.
   final bool canUndo;
+
+  /// The viewer's abilities that have fired and wait for an answer.
+  final List<PromptSnapshot> prompts;
+
+  /// "instance:ability" for each of the viewer's [1/Turn] abilities spent
+  /// this turn.
+  final List<String> spentAbilities;
 
   final SideSnapshot me;
   final SideSnapshot them;
@@ -455,6 +464,9 @@ class PlaytestSnapshot {
     'log': log,
     'winner': winnerName,
     if (canUndo) 'canUndo': true,
+    if (prompts.isNotEmpty)
+      'prompts': [for (final prompt in prompts) prompt.toJson()],
+    if (spentAbilities.isNotEmpty) 'spent': spentAbilities,
   };
 
   static PlaytestSnapshot fromJson(Map<String, Object?> json) {
@@ -488,6 +500,15 @@ class PlaytestSnapshot {
       log: [for (final line in (json['log'] as List? ?? const [])) '$line'],
       winnerName: json['winner'] as String?,
       canUndo: json['canUndo'] == true,
+      prompts: [
+        for (final entry in (json['prompts'] as List? ?? const []))
+          if (entry is Map)
+            PromptSnapshot.fromJson(entry.cast<String, Object?>()),
+      ],
+      spentAbilities: [
+        for (final entry in (json['spent'] as List? ?? const []))
+          if (entry is String) entry,
+      ],
     );
   }
 }
@@ -507,6 +528,8 @@ PlaytestSnapshot snapshotFor(
   PlaytestState state,
   PlaytestSide viewer, {
   bool canUndo = false,
+  List<PromptSnapshot> prompts = const [],
+  List<String> spentAbilities = const [],
 }) {
   final foe = viewer == state.you ? state.opponent : state.you;
   final faces = <int, CardFace>{};
@@ -581,6 +604,46 @@ PlaytestSnapshot snapshotFor(
     ],
     winnerName: state.winner?.name,
     canUndo: canUndo,
+    prompts: prompts,
+    spentAbilities: spentAbilities,
+  );
+}
+
+/// One of the viewer's abilities that has fired: which card, which of its
+/// abilities, what set it off, and whether it has been paid for.
+class PromptSnapshot {
+  const PromptSnapshot({
+    required this.id,
+    required this.cardId,
+    required this.ability,
+    required this.moment,
+    this.paid = false,
+    this.paidWith,
+  });
+
+  final int id;
+  final int cardId;
+  final int ability;
+  final String moment;
+  final bool paid;
+  final String? paidWith;
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'card': cardId,
+    'ability': ability,
+    'moment': moment,
+    if (paid) 'paid': true,
+    'paidWith': ?paidWith,
+  };
+
+  static PromptSnapshot fromJson(Map<String, Object?> json) => PromptSnapshot(
+    id: json['id'] as int? ?? 0,
+    cardId: json['card'] as int? ?? 0,
+    ability: json['ability'] as int? ?? 0,
+    moment: json['moment'] as String? ?? '',
+    paid: json['paid'] == true,
+    paidWith: json['paidWith'] as String?,
   );
 }
 
