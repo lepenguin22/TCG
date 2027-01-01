@@ -939,7 +939,7 @@ void main() {
       Finder circle(String name) =>
           find.byKey(ValueKey('circle-Player 1-$name'));
       expect(
-        find.descendant(of: circle('backRight'), matching: find.text('—')),
+        find.descendant(of: circle('backRight'), matching: find.text('RC')),
         findsOneWidget,
         reason: 'nothing over there yet',
       );
@@ -967,12 +967,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(
-        find.descendant(of: circle('backRight'), matching: find.text('—')),
+        find.descendant(of: circle('backRight'), matching: find.text('RC')),
         findsNothing,
         reason: 'it went across',
       );
       expect(
-        find.descendant(of: circle('frontLeft'), matching: find.text('—')),
+        find.descendant(of: circle('frontLeft'), matching: find.text('RC')),
         findsOneWidget,
         reason: 'and left where it was',
       );
@@ -1466,7 +1466,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('circle-Player 1-frontLeft')),
-          matching: find.text('—'),
+          matching: find.text('RC'),
         ),
         findsNothing,
         reason: 'the circle is filled',
@@ -1856,7 +1856,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('circle-Player 1-backLeft')),
-          matching: find.text('—'),
+          matching: find.text('RC'),
         ),
         findsOneWidget,
       );
