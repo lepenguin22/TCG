@@ -20,6 +20,7 @@ import '../theme.dart';
 import '../widgets/card_image.dart';
 import '../widgets/common.dart';
 import '../widgets/table_cards.dart';
+import 'play_mat.dart';
 
 /// The playtest board.
 ///
@@ -142,7 +143,11 @@ class _PlaytestScreenState extends State<PlaytestScreen> {
                     ),
                     // The turn as a bar of phases, always on screen rather than
                     // scrolling away with the board.
-                    bottom: game.stage == PlaytestStage.mulligan
+                    // A desktop window has the room to put it beside the
+                    // mat instead, as a ladder ([_PhaseLadder]).
+                    bottom:
+                        game.stage == PlaytestStage.mulligan ||
+                            MediaQuery.sizeOf(context).width >= ladderBoardWidth
                         ? null
                         : _PhaseBar(game: game),
                     actions: [
@@ -341,11 +346,61 @@ class _PhaseBar extends StatelessWidget implements PreferredSizeWidget {
 
 enum _SegmentState { done, now, ahead }
 
+/// The phases of the turn down the side of a wide board, the one being
+/// played lit and the ones already played struck off.
+///
+/// The same segments as [_PhaseBar], stood on end: a desktop window has more
+/// width than height to spare, and a ladder beside the mat costs the fields
+/// nothing where a bar above them costs a row.
+class _PhaseLadder extends StatelessWidget {
+  const _PhaseLadder({required this.game});
+
+  final PlaytestController game;
+
+  @override
+  Widget build(BuildContext context) {
+    final phase = game.state.phase;
+    final current = _turnPhases.indexOf(phase);
+    return Column(
+      key: const ValueKey('phase-ladder'),
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text('TURN ${game.state.turn}', style: matLabelStyle),
+        const SizedBox(height: 8),
+        for (final (index, each) in _turnPhases.indexed) ...[
+          if (index > 0)
+            Container(
+              width: 2,
+              height: 10,
+              color: current >= index
+                  ? phaseColor(_turnPhases[index - 1]).withValues(alpha: 0.5)
+                  : MatColors.line,
+            ),
+          _PhaseSegment(
+            phase: each,
+            height: 28,
+            state: each == phase
+                ? _SegmentState.now
+                : (current >= 0 && index < current)
+                ? _SegmentState.done
+                : _SegmentState.ahead,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class _PhaseSegment extends StatelessWidget {
-  const _PhaseSegment({required this.phase, required this.state});
+  const _PhaseSegment({
+    required this.phase,
+    required this.state,
+    this.height = 22,
+  });
 
   final PlaytestPhase phase;
   final _SegmentState state;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
@@ -353,7 +408,7 @@ class _PhaseSegment extends StatelessWidget {
     final lit = state == _SegmentState.now;
     return AnimatedContainer(
       duration: const Duration(milliseconds: 180),
-      height: 22,
+      height: height,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: lit
@@ -362,6 +417,9 @@ class _PhaseSegment extends StatelessWidget {
             ? color.withValues(alpha: 0.18)
             : AppColors.surfaceAlt,
         borderRadius: BorderRadius.circular(6),
+        boxShadow: lit
+            ? [BoxShadow(color: color.withValues(alpha: 0.5), blurRadius: 10)]
+            : null,
       ),
       child: FittedBox(
         fit: BoxFit.scaleDown,
@@ -377,6 +435,11 @@ class _PhaseSegment extends StatelessWidget {
               color: lit ? AppColors.bg : AppColors.textMuted,
               fontSize: 11,
               fontWeight: lit ? FontWeight.w700 : FontWeight.w600,
+              letterSpacing: 0.6,
+              // A phase already played is struck off, like a list of steps.
+              decoration: state == _SegmentState.done
+                  ? TextDecoration.lineThrough
+                  : null,
             ),
           ),
         ),
@@ -409,7 +472,9 @@ class _SideFrame extends StatelessWidget {
       duration: const Duration(milliseconds: 180),
       padding: const EdgeInsets.fromLTRB(8, 6, 8, 6),
       decoration: BoxDecoration(
-        color: theirs ? color.withValues(alpha: 0.05) : null,
+        color: theirs
+            ? color.withValues(alpha: 0.05)
+            : MatColors.clothEdge.withValues(alpha: 0.35),
         border: Border.all(
           color: theirs ? color : AppColors.border,
           width: theirs ? 2 : 1,
@@ -563,6 +628,14 @@ const wideBoardWidth = 820.0;
 /// and the log.
 const _sideColumn = 220.0;
 
+/// How wide the phase ladder beside a wide board's mat is.
+const _ladderColumn = 64.0;
+
+/// How wide a window has to be for the phases to go down the side of the mat
+/// rather than across the top of the screen. Narrower, the ladder's column
+/// would come out of the circles.
+const ladderBoardWidth = 1100.0;
+
 /// The width of a player's piles beside their own field. Four pile chips
 /// across, and the damage zone's six places on a line of their own.
 const _railColumn = 176.0;
@@ -597,10 +670,15 @@ class _Board extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= wideBoardWidth;
+    final width = MediaQuery.sizeOf(context).width;
+    final wide = width >= wideBoardWidth;
     return Column(
       children: [
-        Expanded(child: wide ? _wide() : _stacked()),
+        Expanded(
+          child: PlayMat(
+            child: wide ? _wide(width >= ladderBoardWidth) : _stacked(),
+          ),
+        ),
         // What a card's ability is waiting on, the moment it fires.
         if (game.prompts.isNotEmpty) AbilityBar(game: game),
         _Hand(game: game),
@@ -655,7 +733,7 @@ class _Board extends StatelessWidget {
   /// Each player's piles sit beside their own field, on the side of the
   /// table they would be on. What is left is the fields, drawn at whatever
   /// size fits both of them in the height there is.
-  Widget _wide() {
+  Widget _wide(bool ladder) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: Row(
@@ -666,6 +744,13 @@ class _Board extends StatelessWidget {
             child: _BattleColumn(game: game),
           ),
           const SizedBox(width: 12),
+          if (ladder) ...[
+            SizedBox(
+              width: _ladderColumn,
+              child: _PhaseLadder(game: game),
+            ),
+            const SizedBox(width: 12),
+          ],
           Expanded(
             child: LayoutBuilder(
               builder: (context, constraints) {
@@ -709,9 +794,7 @@ class _Board extends StatelessWidget {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 10),
-                      Container(height: 1, color: AppColors.border),
-                      const SizedBox(height: 10),
+                      _GuardianBand(game: game, circle: circle, shift: shift),
                       _SideFrame(
                         game: game,
                         side: game.you,
@@ -757,9 +840,9 @@ class _Board extends StatelessWidget {
     double width, {
     bool orders = false,
   }) {
-    // The gap and rule between the two boards, and each frame's padding and
-    // border.
-    const chrome = 21.0 + 2 * 16.0;
+    // The guardian circle between the two boards, and each frame's padding
+    // and border.
+    const chrome = _GuardianBand.height + 2 * 16.0;
     final perRow = (height - chrome) / 4;
     final byHeight = (perRow - _Field.rowGap * 2) * _Field.shape;
     // Three circles and their gaps, and the order column if there is one:
@@ -771,10 +854,107 @@ class _Board extends StatelessWidget {
                   3 * _Field.columnGap -
                   _orderGutter) /
               (3 + _orderShare)
-        : (width - 16 - _railColumn) / 3 - _Field.columnGap;
+        : (width - _frameWidth - _railColumn) / 3 - _Field.columnGap;
     return (byHeight < byWidth ? byHeight : byWidth).clamp(
       _narrowestCircle,
       _widestCircle,
+    );
+  }
+}
+
+/// The line across the middle of a wide board's mat, with the guardian
+/// circle on it, in the vanguards' column.
+///
+/// The circle is printed on the mat whether or not anything is guarding, as
+/// it is on a real one. During an attack it is lit, and says what the
+/// guardians called to it are adding; the cards themselves are in the
+/// battle column.
+class _GuardianBand extends StatelessWidget {
+  const _GuardianBand({
+    required this.game,
+    required this.circle,
+    required this.shift,
+  });
+
+  final PlaytestController game;
+  final double circle;
+  final double shift;
+
+  /// How tall the band is, taken out of the height the fields share.
+  static const height = 28.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final field = _Field.widthFor(circle);
+    return SizedBox(
+      height: height,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Center(child: Container(height: 1, color: MatColors.line)),
+          ),
+          // Laid out as a [_WideSide] is -- inside the frame's padding, the
+          // field right of centre by [shift], the rail after it -- so the
+          // circle lands in the vanguards' column.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final free = constraints.maxWidth - field;
+                      final wanted = free / 2 + shift;
+                      final spare = wanted < free ? wanted : free;
+                      return Row(
+                        children: [
+                          SizedBox(width: spare > 0 ? spare : 0),
+                          SizedBox(
+                            width: field,
+                            child: Center(
+                              child: SizedBox.square(
+                                dimension: height,
+                                child: _GuardianRing(game: game),
+                              ),
+                            ),
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(width: _railColumn),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The guardian circle as the mat prints it: lit while an attack is on, with
+/// the shield the guardians are adding.
+class _GuardianRing extends StatelessWidget {
+  const _GuardianRing({required this.game});
+
+  final PlaytestController game;
+
+  @override
+  Widget build(BuildContext context) {
+    final attack = game.state.attack;
+    final guarded = attack != null && attack.guardians.isNotEmpty;
+    return MatRing(
+      key: const ValueKey('guardian-circle'),
+      lit: attack != null,
+      colour: attack?.perfectGuarded == true
+          ? AppColors.success
+          : MatColors.line,
+      label: !guarded
+          ? 'GC'
+          : attack.perfectGuarded
+          ? 'PG'
+          : '+${attack.shield ~/ 1000}k',
     );
   }
 }
@@ -1400,11 +1580,13 @@ class _ZoneRail extends StatelessWidget {
       _Pile(
         label: 'Deck',
         count: side.deck.length,
+        faceDown: true,
         onTap: () => _showDeckSheet(context, game, side),
       ),
       _Pile(
         label: 'Drop',
         count: side.drop.length,
+        top: side.drop.isEmpty ? null : side.drop.last,
         onTap: () => _showPileSheet(
           context,
           game,
@@ -1422,6 +1604,7 @@ class _ZoneRail extends StatelessWidget {
       _Pile(
         label: 'Soul',
         count: side.soul.length,
+        top: side.soul.isEmpty ? null : side.soul.last,
         onTap: () => _showSoulSheet(context, game, side),
       ),
       // Set orders, which stay on the table doing what they say. The pile
@@ -1554,6 +1737,7 @@ class _DamageRow extends StatelessWidget {
                 : side.isSpent(side.damage[index])
                 ? _DamageState.spent
                 : _DamageState.taken,
+            card: index < taken ? side.damage[index] : null,
           ),
         ),
     ];
@@ -1583,9 +1767,12 @@ class _DamageRow extends StatelessWidget {
 enum _DamageState { empty, spent, taken }
 
 class _DamageBox extends StatelessWidget {
-  const _DamageBox({required this.state});
+  const _DamageBox({required this.state, this.card});
 
   final _DamageState state;
+
+  /// The card in this place, face up unless it has been spent.
+  final GameCard? card;
 
   @override
   Widget build(BuildContext context) {
@@ -1593,26 +1780,44 @@ class _DamageBox extends StatelessWidget {
       width: 20,
       height: 28,
       decoration: BoxDecoration(
-        color: switch (state) {
-          // An empty place is a hole in the row rather than a card, so it is
-          // the board's own colour and not the surface the cards sit on.
-          _DamageState.empty => Colors.transparent,
-          _DamageState.spent => AppColors.surface,
-          _DamageState.taken => AppColors.danger.withValues(alpha: 0.75),
-        },
+        // An empty place is a hole in the row rather than a card, so it is
+        // the mat's own outline and not a card.
+        color: state == _DamageState.empty
+            ? Colors.transparent
+            : AppColors.surface,
         borderRadius: BorderRadius.circular(3),
         border: Border.all(
           color: switch (state) {
-            _DamageState.empty => AppColors.border.withValues(alpha: 0.6),
-            _DamageState.spent => AppColors.border,
+            _DamageState.empty => MatColors.line,
+            _DamageState.spent => MatColors.backTrim,
             _DamageState.taken => AppColors.danger,
           },
         ),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: switch (state) {
+        _DamageState.empty => null,
+        // Spent on a counter-blast, and turned face down.
+        _DamageState.spent => const CardBack(),
+        // Face up: the card itself, tinted so the row still reads as damage
+        // before the art has loaded, or for a card with none.
+        _DamageState.taken => Stack(
+          fit: StackFit.expand,
+          children: [
+            Container(color: AppColors.danger.withValues(alpha: 0.6)),
+            if (card?.imageUrl?.isNotEmpty ?? false)
+              CardImage(url: card!.imageUrl, width: 20),
+          ],
+        ),
+      },
     );
   }
 }
 
+/// A pile beside the field, drawn as the cards it is: a face-down pile as a
+/// card back, a face-up one as its top card, an empty one as the outline the
+/// mat prints where it goes. The count is over the card, the pile's name
+/// under it.
 class _Pile extends StatelessWidget {
   const _Pile({
     super.key,
@@ -1620,6 +1825,8 @@ class _Pile extends StatelessWidget {
     required this.count,
     required this.onTap,
     this.highlight = false,
+    this.faceDown = false,
+    this.top,
   });
 
   final String label;
@@ -1627,33 +1834,75 @@ class _Pile extends StatelessWidget {
   final VoidCallback onTap;
   final bool highlight;
 
+  /// Whether the pile is face down, like the deck.
+  final bool faceDown;
+
+  /// The card on top of a face-up pile, like the drop.
+  final GameCard? top;
+
+  static const width = 40.0;
+  static const height = 52.0;
+
   @override
   Widget build(BuildContext context) {
+    final face = count == 0
+        ? null
+        : faceDown
+        ? const CardBack()
+        : top == null
+        ? null
+        : Opacity(
+            opacity: 0.75,
+            child: CardImage(url: top!.imageUrl, width: width),
+          );
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 40,
-        padding: const EdgeInsets.symmetric(vertical: 3),
+        width: width,
+        height: height,
         decoration: BoxDecoration(
-          color: AppColors.surfaceAlt,
-          borderRadius: BorderRadius.circular(6),
+          color: MatColors.clothEdge.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(4),
           border: Border.all(
-            color: highlight ? AppColors.accent : AppColors.border,
+            color: highlight ? AppColors.accent : MatColors.line,
             width: highlight ? 2 : 1,
           ),
         ),
-        child: Column(
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
           children: [
-            Text(
-              label,
-              style: const TextStyle(color: AppColors.textFaint, fontSize: 9),
+            ?face,
+            Center(
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  color: AppColors.text,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  shadows: [Shadow(blurRadius: 4)],
+                ),
+              ),
             ),
-            Text(
-              '$count',
-              style: const TextStyle(
-                color: AppColors.text,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                color: MatColors.clothEdge.withValues(alpha: 0.75),
+                padding: const EdgeInsets.symmetric(vertical: 1),
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: matLabelStyle.copyWith(
+                    fontSize: 8,
+                    letterSpacing: 0.4,
+                    color: highlight ? AppColors.accent : MatColors.label,
+                  ),
+                ),
               ),
             ),
           ],
@@ -3389,7 +3638,12 @@ class _Field extends StatelessWidget {
   Widget build(BuildContext context) {
     const front = [Circle.frontLeft, Circle.vanguard, Circle.frontRight];
     const back = [Circle.backLeft, Circle.backCenter, Circle.backRight];
-    final rows = isYours ? [front, back] : [back, front];
+    // The far side of the table, seen from across it: their back row is
+    // furthest away, and their left is on your right, so their front left
+    // faces your front right as it does over a real mat.
+    final rows = isYours
+        ? [front, back]
+        : [back.reversed.toList(), front.reversed.toList()];
 
     return Column(
       children: [
@@ -3492,50 +3746,81 @@ class _CircleSlot extends StatelessWidget {
           : () => _showUnitSheet(context, game, side, circle, unit),
       child: AspectRatio(
         aspectRatio: 1.05,
-        child: Container(
-          decoration: BoxDecoration(
-            color: unit == null ? AppColors.surface : AppColors.surfaceAlt,
-            borderRadius: BorderRadius.circular(8),
-            border: Border.all(
-              color: borderColour,
-              width: borderColour == AppColors.border ? 1 : 2,
+        child: unit == null
+            ? _emptyCircle(borderColour)
+            : _occupied(unit, borderColour),
+      ),
+    );
+  }
+
+  /// A circle with nothing on it: the ring printed on the mat, lit when a tap
+  /// would do something with it.
+  Widget _emptyCircle(Color highlight) {
+    final lit = highlight != AppColors.border;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        MatRing(
+          label: circle == Circle.vanguard ? 'VC' : 'RC',
+          doubled: circle == Circle.vanguard,
+          lit: lit,
+          colour: lit ? highlight : MatColors.line,
+        ),
+        // The circle's markers, which stay whatever unit is on it.
+        if (side.markersOn(circle).isNotEmpty)
+          Positioned(
+            left: 0,
+            top: 0,
+            child: MarkerBadge(
+              key: ValueKey('markers-${side.name}-${circle.name}'),
+              markers: side.markersOn(circle),
             ),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              unit == null
-                  ? Center(
-                      child: Text(
-                        circle == Circle.vanguard ? 'VG' : '—',
-                        style: const TextStyle(
-                          color: AppColors.textFaint,
-                          fontSize: 11,
-                        ),
-                      ),
-                    )
-                  : _UnitTile(
-                      unit: unit,
-                      circle: circle,
-                      circlePower: side.circlePower(
-                        circle,
-                        ownTurn: game.state.active == side,
-                      ),
-                    ),
-              // The circle's markers, which stay whatever unit is on it.
-              if (side.markersOn(circle).isNotEmpty)
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  child: MarkerBadge(
-                    key: ValueKey('markers-${side.name}-${circle.name}'),
-                    markers: side.markersOn(circle),
-                  ),
-                ),
-            ],
-          ),
+      ],
+    );
+  }
+
+  Widget _occupied(FieldUnit unit, Color borderColour) {
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: borderColour,
+          width: borderColour == AppColors.border ? 1 : 2,
         ),
+        boxShadow: borderColour == AppColors.border
+            ? null
+            : [
+                BoxShadow(
+                  color: borderColour.withValues(alpha: 0.45),
+                  blurRadius: 10,
+                ),
+              ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          _UnitTile(
+            unit: unit,
+            circle: circle,
+            circlePower: side.circlePower(
+              circle,
+              ownTurn: game.state.active == side,
+            ),
+          ),
+          // The circle's markers, which stay whatever unit is on it.
+          if (side.markersOn(circle).isNotEmpty)
+            Positioned(
+              left: 0,
+              top: 0,
+              child: MarkerBadge(
+                key: ValueKey('markers-${side.name}-${circle.name}'),
+                markers: side.markersOn(circle),
+              ),
+            ),
+        ],
       ),
     );
   }
@@ -3955,7 +4240,23 @@ class _Middle extends StatelessWidget {
     final checks = game.triggerZone;
 
     if (attack == null && checks.isEmpty) {
-      return Container(height: 1, color: AppColors.border);
+      // The middle of the mat, with the guardian circle printed on it.
+      return SizedBox(
+        height: 34,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              child: Center(child: Container(height: 1, color: MatColors.line)),
+            ),
+            Center(
+              child: SizedBox.square(
+                dimension: 34,
+                child: _GuardianRing(game: game),
+              ),
+            ),
+          ],
+        ),
+      );
     }
 
     return Panel(
