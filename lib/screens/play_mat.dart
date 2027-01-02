@@ -484,3 +484,82 @@ class MatPile extends StatelessWidget {
     );
   }
 }
+
+/// The colour abilities are drawn in.
+const matAbilityColour = Color(0xFFB79CFF);
+
+/// A wide board's ability prompt: the bar [child] in a frame over the
+/// middle of the mat.
+///
+/// It sits over the vanguards, which an ability often asks the player to
+/// look at or tap, so it folds down to a pill saying how many prompts are
+/// waiting, and back.
+class CentrePrompt extends StatefulWidget {
+  const CentrePrompt({super.key, required this.count, required this.child});
+
+  /// How many prompts are waiting.
+  final int count;
+  final Widget child;
+
+  @override
+  State<CentrePrompt> createState() => _CentrePromptState();
+}
+
+class _CentrePromptState extends State<CentrePrompt> {
+  bool _folded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.count;
+    final fold = IconButton(
+      key: const ValueKey('ability-fold'),
+      tooltip: _folded ? 'Show the ability' : 'Fold it away',
+      visualDensity: VisualDensity.compact,
+      iconSize: 18,
+      icon: Icon(_folded ? Icons.unfold_more : Icons.unfold_less),
+      onPressed: () => setState(() => _folded = !_folded),
+    );
+    return Container(
+      key: const ValueKey('centre-prompt'),
+      constraints: const BoxConstraints(maxWidth: 460),
+      margin: const EdgeInsets.symmetric(horizontal: 24),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: matAbilityColour, width: 2),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withValues(alpha: 0.6), blurRadius: 24),
+          BoxShadow(
+            color: matAbilityColour.withValues(alpha: 0.25),
+            blurRadius: 16,
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: _folded
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(width: 10),
+                const Icon(Icons.bolt, size: 16, color: matAbilityColour),
+                const SizedBox(width: 4),
+                Text(
+                  count == 1 ? '1 ability waiting' : '$count abilities waiting',
+                  style: const TextStyle(
+                    color: AppColors.text,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                fold,
+              ],
+            )
+          : Stack(
+              children: [
+                widget.child,
+                Positioned(right: 0, top: 0, child: fold),
+              ],
+            ),
+    );
+  }
+}

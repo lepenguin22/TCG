@@ -837,7 +837,12 @@ class _Board extends StatelessWidget {
                 // What a card's ability is waiting on, in the middle of the
                 // mat where the eye already is.
                 if (game.prompts.isNotEmpty)
-                  Align(child: _CentrePrompt(game: game)),
+                  Align(
+                    child: CentrePrompt(
+                      count: game.prompts.length,
+                      child: AbilityBar(game: game, framed: true),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -6453,79 +6458,6 @@ const _abilityColour = Color(0xFFB79CFF);
 /// costs, Use and Skip. Used, it stays up with what it does, for the player
 /// to carry out, until they say it is done. Several waiting show one at a
 /// time, oldest first.
-/// A wide board's ability prompt: the [AbilityBar] in a frame over the
-/// middle of the mat.
-///
-/// It sits over the vanguards, which an ability often asks the player to
-/// look at or tap, so it folds down to a pill and back.
-class _CentrePrompt extends StatefulWidget {
-  const _CentrePrompt({required this.game});
-
-  final PlaytestController game;
-
-  @override
-  State<_CentrePrompt> createState() => _CentrePromptState();
-}
-
-class _CentrePromptState extends State<_CentrePrompt> {
-  bool _folded = false;
-
-  @override
-  Widget build(BuildContext context) {
-    final count = widget.game.prompts.length;
-    final fold = IconButton(
-      key: const ValueKey('ability-fold'),
-      tooltip: _folded ? 'Show the ability' : 'Fold it away',
-      visualDensity: VisualDensity.compact,
-      iconSize: 18,
-      icon: Icon(_folded ? Icons.unfold_more : Icons.unfold_less),
-      onPressed: () => setState(() => _folded = !_folded),
-    );
-    return Container(
-      key: const ValueKey('centre-prompt'),
-      constraints: const BoxConstraints(maxWidth: 460),
-      margin: const EdgeInsets.symmetric(horizontal: 24),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceAlt,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: _abilityColour, width: 2),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: 0.6), blurRadius: 24),
-          BoxShadow(
-            color: _abilityColour.withValues(alpha: 0.25),
-            blurRadius: 16,
-          ),
-        ],
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: _folded
-          ? Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const SizedBox(width: 10),
-                const Icon(Icons.bolt, size: 16, color: _abilityColour),
-                const SizedBox(width: 4),
-                Text(
-                  count == 1 ? '1 ability waiting' : '$count abilities waiting',
-                  style: const TextStyle(
-                    color: AppColors.text,
-                    fontSize: 12,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                fold,
-              ],
-            )
-          : Stack(
-              children: [
-                AbilityBar(game: widget.game, framed: true),
-                Positioned(right: 0, top: 0, child: fold),
-              ],
-            ),
-    );
-  }
-}
-
 class AbilityBar extends StatelessWidget {
   const AbilityBar({super.key, required this.game, this.framed = false});
 
