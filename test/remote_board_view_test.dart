@@ -619,4 +619,96 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('a wide window asks in the middle of the mat, and folds away', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final game = await hosted();
+    game.mine.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    game.theirs.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    await pumpBoard(tester, game.mine);
+
+    final you = game.host.state.you;
+    you.field[Circle.vanguard] = FieldUnit(
+      card(9300, 'Big', 'Nothing.', grade: 3),
+    );
+    you.damage.add(you.deck.removeLast());
+    game.host.state.phase = PlaytestPhase.main;
+    final drawer = card(
+      9301,
+      'Drawer',
+      '[AUTO](RC):When this unit is placed on (RC), [COST][Counter-Blast 1], '
+          'and draw a card.',
+    );
+    you.hand.add(drawer);
+    you.field.remove(Circle.frontLeft);
+    game.host.broadcast();
+    await tester.pumpAndSettle();
+    game.mine.ask(
+      const PlaytestIntent(
+        IntentKind.call,
+        card: 9301,
+        circle: Circle.frontLeft,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final prompt = find.byKey(const ValueKey('centre-prompt'));
+    expect(prompt, findsOneWidget);
+    expect(
+      find.descendant(
+        of: prompt,
+        matching: find.byKey(const ValueKey('remote-ability-bar')),
+      ),
+      findsOneWidget,
+      reason: 'the bar is in the middle, not above the hand',
+    );
+
+    await tester.tap(find.byKey(const ValueKey('ability-fold')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('remote-ability-bar')), findsNothing);
+    expect(find.text('1 ability waiting'), findsOneWidget);
+  });
+
+  testWidgets('a phone keeps the prompt above the hand', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final game = await hosted();
+    game.mine.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    game.theirs.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    await pumpBoard(tester, game.mine);
+
+    final you = game.host.state.you;
+    you.field[Circle.vanguard] = FieldUnit(
+      card(9310, 'Big', 'Nothing.', grade: 3),
+    );
+    you.damage.add(you.deck.removeLast());
+    game.host.state.phase = PlaytestPhase.main;
+    you.hand.add(
+      card(
+        9311,
+        'Drawer',
+        '[AUTO](RC):When this unit is placed on (RC), '
+            '[COST][Counter-Blast 1], and draw a card.',
+      ),
+    );
+    you.field.remove(Circle.frontLeft);
+    game.host.broadcast();
+    await tester.pumpAndSettle();
+    game.mine.ask(
+      const PlaytestIntent(
+        IntentKind.call,
+        card: 9311,
+        circle: Circle.frontLeft,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('centre-prompt')), findsNothing);
+    expect(find.byKey(const ValueKey('remote-ability-bar')), findsOneWidget);
+  });
 }

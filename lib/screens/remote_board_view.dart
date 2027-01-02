@@ -346,8 +346,10 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
             ),
           ),
         ),
-        // What one of your cards' abilities is waiting on.
-        if (snapshot.prompts.isNotEmpty) _abilityBar(snapshot.prompts.first),
+        // What one of your cards' abilities is waiting on. A wide window
+        // shows it in the middle of the mat instead.
+        if (snapshot.prompts.isNotEmpty && !_wide)
+          _abilityBar(snapshot.prompts.first),
         _Hand(
           snapshot: snapshot,
           board: board,
@@ -406,8 +408,10 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
 
   /// The board with a reader beside it, where the window is wide enough:
   /// the last card the pointer was over, large enough to read.
+  ///
+  /// A wide window also asks about abilities in the middle of the mat.
   Widget _withReader(Widget board) {
-    if (MediaQuery.sizeOf(context).width < wideBoardWidth) return board;
+    if (!_wide) return board;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -415,10 +419,26 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
           padding: EdgeInsets.fromLTRB(12, 8, 0, 8),
           child: SizedBox(width: 220, child: CardReaderPanel()),
         ),
-        Expanded(child: board),
+        Expanded(
+          child: Stack(
+            children: [
+              Positioned.fill(child: board),
+              if (snapshot.prompts.isNotEmpty)
+                Align(
+                  child: CentrePrompt(
+                    count: snapshot.prompts.length,
+                    child: _abilityBar(snapshot.prompts.first, framed: true),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ],
     );
   }
+
+  /// Whether the window is wide enough for the reader and the centre prompt.
+  bool get _wide => MediaQuery.sizeOf(context).width >= wideBoardWidth;
 
   void _tapMyCircle(Circle circle) {
     final unit = snapshot.me.units[circle];
@@ -646,17 +666,21 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
         ),
       );
 
-  Widget _abilityBar(PromptSnapshot prompt) {
+  /// [framed] when it is drawn inside a [CentrePrompt], which then draws
+  /// the border and puts its fold button top right.
+  Widget _abilityBar(PromptSnapshot prompt, {bool framed = false}) {
     final found = _abilityOf(prompt.cardId, prompt.ability);
     final ability = found?.$2;
     final more = snapshot.prompts.length - 1;
     return Container(
       key: const ValueKey('remote-ability-bar'),
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      decoration: const BoxDecoration(
+      padding: EdgeInsets.fromLTRB(12, 8, framed ? 40 : 12, 6),
+      decoration: BoxDecoration(
         color: AppColors.surfaceAlt,
-        border: Border(top: BorderSide(color: Color(0xFFB79CFF), width: 2)),
+        border: framed
+            ? null
+            : const Border(top: BorderSide(color: matAbilityColour, width: 2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
