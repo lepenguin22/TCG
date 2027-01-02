@@ -689,8 +689,9 @@ class _Board extends StatelessWidget {
             child: wide ? _wide(width >= ladderBoardWidth) : _stacked(),
           ),
         ),
-        // What a card's ability is waiting on, the moment it fires.
-        if (game.prompts.isNotEmpty) AbilityBar(game: game),
+        // What a card's ability is waiting on, the moment it fires. A wide
+        // board shows it in the middle of the mat instead.
+        if (game.prompts.isNotEmpty && !wide) AbilityBar(game: game),
         _Hand(game: game),
         _Controls(game: game),
       ],
@@ -762,66 +763,82 @@ class _Board extends StatelessWidget {
             const SizedBox(width: 12),
           ],
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final circle = circleSizeFor(
-                  constraints.maxHeight,
-                  constraints.maxWidth,
-                  orders: game.keepsTableColumn,
-                );
-                // How far right of centre both fields sit to keep the order
-                // column clear, worked out once from the board's own width so
-                // it is the same for both. Worked out per board, the one whose
-                // turn it is -- framed a pixel heavier -- came out a pixel
-                // off, and the two fields stopped lining up.
-                final free =
-                    constraints.maxWidth -
-                    _frameWidth -
-                    _railColumn -
-                    _Field.widthFor(circle);
-                final reserved = _orderColumn(
-                  circle,
-                  reserved: game.keepsTableColumn,
-                );
-                final shift = reserved > free / 2 ? reserved - free / 2 : 0.0;
-                // Scrollable only as a last resort: the size above is worked
-                // out so that everything fits, and the scroll view is there
-                // for a window too short for even the smallest cards.
-                return SingleChildScrollView(
-                  key: const ValueKey('board-scroll'),
-                  child: Column(
-                    children: [
-                      _SideFrame(
-                        game: game,
-                        side: game.opponent,
-                        children: [
-                          _WideSide(
-                            game: game,
-                            side: game.opponent,
-                            isYours: false,
-                            circle: circle,
-                            shift: shift,
-                          ),
-                        ],
-                      ),
-                      _GuardianBand(game: game, circle: circle, shift: shift),
-                      _SideFrame(
-                        game: game,
-                        side: game.you,
-                        children: [
-                          _WideSide(
-                            game: game,
-                            side: game.you,
-                            isYours: true,
-                            circle: circle,
-                            shift: shift,
-                          ),
-                        ],
-                      ),
-                    ],
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final circle = circleSizeFor(
+                        constraints.maxHeight,
+                        constraints.maxWidth,
+                        orders: game.keepsTableColumn,
+                      );
+                      // How far right of centre both fields sit to keep the order
+                      // column clear, worked out once from the board's own width so
+                      // it is the same for both. Worked out per board, the one whose
+                      // turn it is -- framed a pixel heavier -- came out a pixel
+                      // off, and the two fields stopped lining up.
+                      final free =
+                          constraints.maxWidth -
+                          _frameWidth -
+                          _railColumn -
+                          _Field.widthFor(circle);
+                      final reserved = _orderColumn(
+                        circle,
+                        reserved: game.keepsTableColumn,
+                      );
+                      final shift = reserved > free / 2
+                          ? reserved - free / 2
+                          : 0.0;
+                      // Scrollable only as a last resort: the size above is worked
+                      // out so that everything fits, and the scroll view is there
+                      // for a window too short for even the smallest cards.
+                      return SingleChildScrollView(
+                        key: const ValueKey('board-scroll'),
+                        child: Column(
+                          children: [
+                            _SideFrame(
+                              game: game,
+                              side: game.opponent,
+                              children: [
+                                _WideSide(
+                                  game: game,
+                                  side: game.opponent,
+                                  isYours: false,
+                                  circle: circle,
+                                  shift: shift,
+                                ),
+                              ],
+                            ),
+                            _GuardianBand(
+                              game: game,
+                              circle: circle,
+                              shift: shift,
+                            ),
+                            _SideFrame(
+                              game: game,
+                              side: game.you,
+                              children: [
+                                _WideSide(
+                                  game: game,
+                                  side: game.you,
+                                  isYours: true,
+                                  circle: circle,
+                                  shift: shift,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+                // What a card's ability is waiting on, in the middle of the
+                // mat where the eye already is.
+                if (game.prompts.isNotEmpty)
+                  Align(child: _CentrePrompt(game: game)),
+              ],
             ),
           ),
         ],
@@ -952,11 +969,18 @@ class _GuardianRing extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return _HandDrop(
+      accept: (card) => guardianDrop(game, card),
+      builder: _ring,
+    );
+  }
+
+  Widget _ring(bool dragOver) {
     final attack = game.state.attack;
     final guarded = attack != null && attack.guardians.isNotEmpty;
     return MatRing(
       key: const ValueKey('guardian-circle'),
-      lit: attack != null,
+      lit: attack != null || dragOver,
       colour: attack?.perfectGuarded == true
           ? AppColors.success
           : MatColors.line,
@@ -1043,7 +1067,24 @@ class _WideSide extends StatelessWidget {
                   SizedBox(
                     width: spare > 0 ? spare : 0,
                     height: fieldHeight,
-                    child: _OrderTable(game: game, side: side, circle: circle),
+                    // A set order dragged here is set, as it would be from
+                    // its sheet.
+                    child: _HandDrop(
+                      accept: (card) => _setOrderDrop(game, side, card),
+                      builder: (lit) => DecoratedBox(
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          border: lit
+                              ? Border.all(color: MatColors.glow, width: 2)
+                              : null,
+                        ),
+                        child: _OrderTable(
+                          game: game,
+                          side: side,
+                          circle: circle,
+                        ),
+                      ),
+                    ),
                   ),
                   field,
                 ],
@@ -1602,6 +1643,9 @@ class _ZoneRail extends StatelessWidget {
         label: 'Drop',
         count: side.drop.length,
         top: side.drop.isEmpty ? null : side.drop.last,
+        // Let go of a card here and it is discarded.
+        accept: (card) =>
+            _fromHandOf(game, side, card) ? () => game.discard(card) : null,
         onTap: () => _showPileSheet(
           context,
           game,
@@ -1620,6 +1664,8 @@ class _ZoneRail extends StatelessWidget {
         label: 'Soul',
         count: side.soul.length,
         top: side.soul.isEmpty ? null : side.soul.last,
+        accept: (card) =>
+            _fromHandOf(game, side, card) ? () => game.handToSoul(card) : null,
         onTap: () => _showSoulSheet(context, game, side),
       ),
       // Set orders, which stay on the table doing what they say. The pile
@@ -1633,6 +1679,7 @@ class _ZoneRail extends StatelessWidget {
           label: 'Orders',
           count: side.orderZone.length,
           highlight: true,
+          accept: (card) => _setOrderDrop(game, side, card),
           onTap: () => _showOrderZoneSheet(context, game, side),
         ),
       // The AutoMOD gauge, for a deck whose cards fill it -- or once anything
@@ -1842,7 +1889,11 @@ class _Pile extends StatelessWidget {
     this.highlight = false,
     this.faceDown = false,
     this.top,
+    this.accept,
   });
+
+  /// What dropping a card from hand on this pile would do, if anything.
+  final VoidCallback? Function(GameCard card)? accept;
 
   final String label;
   final int count;
@@ -1860,6 +1911,13 @@ class _Pile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final take = accept;
+    if (take == null) return _pile(false);
+    return _HandDrop(accept: take, builder: _pile);
+  }
+
+  Widget _pile(bool dragOver) {
+    final lit = highlight || dragOver;
     final face = count == 0
         ? null
         : faceDown
@@ -1879,8 +1937,12 @@ class _Pile extends StatelessWidget {
           color: MatColors.clothEdge.withValues(alpha: 0.5),
           borderRadius: BorderRadius.circular(4),
           border: Border.all(
-            color: highlight ? AppColors.accent : MatColors.line,
-            width: highlight ? 2 : 1,
+            color: dragOver
+                ? MatColors.glow
+                : highlight
+                ? AppColors.accent
+                : MatColors.line,
+            width: lit ? 2 : 1,
           ),
         ),
         clipBehavior: Clip.antiAlias,
@@ -3715,6 +3777,13 @@ class _CircleSlot extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return _HandDrop(
+      accept: (card) => circleDrop(game, side, circle, card),
+      builder: (lit) => _slot(context, dragOver: lit),
+    );
+  }
+
+  Widget _slot(BuildContext context, {required bool dragOver}) {
     final unit = side.field[circle];
     final held = game.holding;
     // Calling is offered in the battle phase as well as the main one: the
@@ -3748,7 +3817,7 @@ class _CircleSlot extends StatelessWidget {
         !unit.rested &&
         circle.isFrontRow;
 
-    final borderColour = canPlace || isAttackTarget
+    final borderColour = canPlace || isAttackTarget || dragOver
         ? AppColors.accent
         : (game.selectedAttacker == circle && game.isTurnOf(side)
               ? AppColors.warning
@@ -4327,6 +4396,29 @@ class _Middle extends StatelessWidget {
       );
     }
 
+    return _HandDrop(
+      key: const ValueKey('battle-drop'),
+      accept: (card) => guardianDrop(game, card),
+      builder: (lit) => _panel(attack, checks, lit),
+    );
+  }
+
+  Widget _panel(PendingAttack? attack, List<CheckedCard> checks, bool lit) {
+    final panel = _battlePanel(attack, checks);
+    // Lit while a card that could guard is held over it.
+    return lit
+        ? DecoratedBox(
+            position: DecorationPosition.foreground,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppColors.accent, width: 2),
+            ),
+            child: panel,
+          )
+        : panel;
+  }
+
+  Widget _battlePanel(PendingAttack? attack, List<CheckedCard> checks) {
     return Panel(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       child: Column(
@@ -4904,6 +4996,79 @@ class _Hand extends StatelessWidget {
   }
 }
 
+// ------------------------------------------------------------ drag and drop
+
+/// What dropping [card], dragged out of the hand, on [side]'s [circle] would
+/// do -- ride it, or call it -- or null if it is not a card that can go there.
+///
+/// The same rules as tapping: a ride in the ride phase, onto the vanguard
+/// circle, of a card the hand could ride; a call in the main or battle phase,
+/// of a unit the circle takes.
+VoidCallback? circleDrop(
+  PlaytestController game,
+  PlaytestSide side,
+  Circle circle,
+  GameCard card,
+) {
+  if (!_fromHandOf(game, side, card) || !game.isTurnOf(side)) return null;
+  final phase = game.state.phase;
+  if (circle == Circle.vanguard &&
+      game.engine.canRide(side) &&
+      game.engine.handRideOptions(side).contains(card)) {
+    return () => game.ride(card, fromRideDeck: false);
+  }
+  if ((phase == PlaytestPhase.main || phase == PlaytestPhase.battle) &&
+      card.isUnit &&
+      game.engine.canCall(side, card, circle)) {
+    return () {
+      game.hold(card);
+      game.placeHeld(circle);
+    };
+  }
+  return null;
+}
+
+/// What dropping [card] on the guardian circle would do: guard with it,
+/// while an attack is waiting on a guard and it is a card that guards.
+VoidCallback? guardianDrop(PlaytestController game, GameCard card) {
+  if (game.stage != PlaytestStage.guarding || !card.canGuard) return null;
+  if (!game.handSide.hand.contains(card)) return null;
+  return () => game.guardWith(card);
+}
+
+/// Whether [card] is being dragged out of the hand the board is showing,
+/// and that hand is [side]'s.
+bool _fromHandOf(PlaytestController game, PlaytestSide side, GameCard card) =>
+    game.handSide == side && game.controls(side) && side.hand.contains(card);
+
+/// What dropping [card] on [side]'s order zone would do: set it, for a set
+/// order played on its own player's turn.
+VoidCallback? _setOrderDrop(
+  PlaytestController game,
+  PlaytestSide side,
+  GameCard card,
+) => _fromHandOf(game, side, card) && game.isTurnOf(side) && card.isSetOrder
+    ? () => game.playSetOrder(card)
+    : null;
+
+/// Lets a card be dropped on [child], doing what [accept] says for it; [lit]
+/// builds the child with whether a card that can be dropped is over it.
+class _HandDrop extends StatelessWidget {
+  const _HandDrop({super.key, required this.accept, required this.builder});
+
+  final VoidCallback? Function(GameCard card) accept;
+  final Widget Function(bool lit) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<GameCard>(
+      onWillAcceptWithDetails: (details) => accept(details.data) != null,
+      onAcceptWithDetails: (details) => accept(details.data)?.call(),
+      builder: (context, candidates, _) => builder(candidates.isNotEmpty),
+    );
+  }
+}
+
 /// The word a trigger is tagged with, in hand: short enough for a phone's
 /// cards.
 String triggerTagLabel(String trigger) => switch (trigger) {
@@ -5049,7 +5214,26 @@ class _HandSlot extends StatelessWidget {
         ? (card.canGuard || card.isBlitz)
         : (game.isTurnOf(game.handSide) && !game.state.isOver);
 
-    return Readable(card: card, child: _slot(context, held, usable));
+    final slot = _slot(context, held, usable);
+    // Dragged upward, a card goes to wherever it is let go: a circle, the
+    // guardian circle, a pile. Sideways is left to the fan, which scrolls.
+    return Readable(
+      card: card,
+      child: Draggable<GameCard>(
+        data: card,
+        affinity: Axis.vertical,
+        onDragStarted: () => CardReader.show(context, card),
+        feedback: Material(
+          color: Colors.transparent,
+          child: Opacity(
+            opacity: 0.9,
+            child: CardImage(url: card.imageUrl, width: width),
+          ),
+        ),
+        childWhenDragging: Opacity(opacity: 0.3, child: slot),
+        child: slot,
+      ),
+    );
   }
 
   Widget _slot(BuildContext context, bool held, bool usable) {
@@ -5253,8 +5437,9 @@ class _Controls extends StatelessWidget {
                       : 'Ride phase — ride up a grade.',
                 PlaytestPhase.main =>
                   game.holding == null
-                      ? 'Main phase — tap a card in hand to call it, or a '
-                            'rear-guard to move it up or back.'
+                      ? 'Main phase — drag a card from hand to a circle '
+                            '(or tap it) to call it; tap a rear-guard to '
+                            'move it up or back.'
                       : 'Tap a circle to call ${game.holding!.name}.',
                 PlaytestPhase.battle =>
                   game.holding != null
@@ -6472,10 +6657,87 @@ const _abilityColour = Color(0xFFB79CFF);
 /// costs, Use and Skip. Used, it stays up with what it does, for the player
 /// to carry out, until they say it is done. Several waiting show one at a
 /// time, oldest first.
-class AbilityBar extends StatelessWidget {
-  const AbilityBar({super.key, required this.game});
+/// A wide board's ability prompt: the [AbilityBar] in a frame over the
+/// middle of the mat.
+///
+/// It sits over the vanguards, which an ability often asks the player to
+/// look at or tap, so it folds down to a pill and back.
+class _CentrePrompt extends StatefulWidget {
+  const _CentrePrompt({required this.game});
 
   final PlaytestController game;
+
+  @override
+  State<_CentrePrompt> createState() => _CentrePromptState();
+}
+
+class _CentrePromptState extends State<_CentrePrompt> {
+  bool _folded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.game.prompts.length;
+    final fold = IconButton(
+      key: const ValueKey('ability-fold'),
+      tooltip: _folded ? 'Show the ability' : 'Fold it away',
+      visualDensity: VisualDensity.compact,
+      iconSize: 18,
+      icon: Icon(_folded ? Icons.unfold_more : Icons.unfold_less),
+      onPressed: () => setState(() => _folded = !_folded),
+    );
+    return Container(
+      key: const ValueKey('centre-prompt'),
+      constraints: const BoxConstraints(maxWidth: 460),
+      margin: const EdgeInsets.symmetric(horizontal: 24),
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _abilityColour, width: 2),
+        boxShadow: [
+          BoxShadow(color: Colors.black.withValues(alpha: 0.6), blurRadius: 24),
+          BoxShadow(
+            color: _abilityColour.withValues(alpha: 0.25),
+            blurRadius: 16,
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: _folded
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(width: 10),
+                const Icon(Icons.bolt, size: 16, color: _abilityColour),
+                const SizedBox(width: 4),
+                Text(
+                  count == 1 ? '1 ability waiting' : '$count abilities waiting',
+                  style: const TextStyle(
+                    color: AppColors.text,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                fold,
+              ],
+            )
+          : Stack(
+              children: [
+                AbilityBar(game: widget.game, framed: true),
+                Positioned(right: 0, top: 0, child: fold),
+              ],
+            ),
+    );
+  }
+}
+
+class AbilityBar extends StatelessWidget {
+  const AbilityBar({super.key, required this.game, this.framed = false});
+
+  final PlaytestController game;
+
+  /// Whether it is drawn inside a frame of its own, which then draws the
+  /// border.
+  final bool framed;
 
   @override
   Widget build(BuildContext context) {
@@ -6485,10 +6747,12 @@ class AbilityBar extends StatelessWidget {
     return Container(
       key: const ValueKey('ability-bar'),
       width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      decoration: const BoxDecoration(
+      padding: EdgeInsets.fromLTRB(12, 8, framed ? 40 : 12, 6),
+      decoration: BoxDecoration(
         color: AppColors.surfaceAlt,
-        border: Border(top: BorderSide(color: _abilityColour, width: 2)),
+        border: framed
+            ? null
+            : const Border(top: BorderSide(color: _abilityColour, width: 2)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
