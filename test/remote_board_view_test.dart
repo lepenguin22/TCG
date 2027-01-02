@@ -12,6 +12,7 @@ import 'package:tcg_decks/playtest/playtest_state.dart';
 import 'package:tcg_decks/screens/remote_board_view.dart';
 import 'package:tcg_decks/theme.dart';
 
+import 'abilities_test.dart' show card;
 import 'playtest_engine_test.dart' show buildDeck;
 
 /// A board on a device, with the game running on another one.
@@ -55,6 +56,14 @@ Future<void> pumpBoard(WidgetTester tester, RemoteBoard board) async {
     ),
   );
   await tester.pumpAndSettle();
+}
+
+/// Scrolls [finder] on screen, then taps it: the board is taller than the
+/// test window, and whatever is at the far end of it is below the fold.
+Future<void> tapOn(WidgetTester tester, Finder finder) async {
+  await tester.ensureVisible(finder);
+  await tester.pumpAndSettle();
+  await tester.tap(finder);
 }
 
 void main() {
@@ -214,7 +223,10 @@ void main() {
     // The other player's board says what is set, since they are playing
     // under it too.
     await pumpBoard(tester, game.theirs);
-    expect(find.text('Orders 1'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('remote-pile-their-Orders')),
+      findsOneWidget,
+    );
     // On the table against the field, too, where it can be read without
     // opening anything; tapping it opens the pile, with nothing to move.
     expect(find.byKey(const ValueKey('remote-order-their-0')), findsOneWidget);
@@ -230,7 +242,7 @@ void main() {
     await pumpBoard(tester, game.mine);
     // Tapping your own order opens what can be done with it: resting it
     // first, which turns it on its side on both boards.
-    await tester.tap(find.byKey(const ValueKey('remote-order-my-0')));
+    await tapOn(tester, find.byKey(const ValueKey('remote-order-my-0')));
     await tester.pumpAndSettle();
     expect(find.text('Pinned Product'), findsWidgets);
     await tester.tap(find.byKey(const ValueKey('remote-order-rest')));
@@ -241,7 +253,7 @@ void main() {
     expect(rested('remote-order-their-0'), isTrue);
 
     await pumpBoard(tester, game.mine);
-    await tester.tap(find.byKey(const ValueKey('remote-order-my-0')));
+    await tapOn(tester, find.byKey(const ValueKey('remote-order-my-0')));
     await tester.pumpAndSettle();
     expect(find.text('Stand it'), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('remote-order-rest')));
@@ -250,7 +262,7 @@ void main() {
     expect(rested('remote-order-my-0'), isFalse);
 
     // The list behind the pile still moves it, too.
-    await tester.tap(find.text('Orders 1'));
+    await tapOn(tester, find.byKey(const ValueKey('remote-pile-my-Orders')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('move-order-900760')));
     await tester.pumpAndSettle();
@@ -300,7 +312,7 @@ void main() {
       expect(find.byKey(ValueKey('remote-crest-$key-1')), findsNothing);
       expect(find.text('CREST'), findsOneWidget);
 
-      await tester.tap(find.byKey(ValueKey('remote-crest-$key-0')));
+      await tapOn(tester, find.byKey(ValueKey('remote-crest-$key-0')));
       await tester.pumpAndSettle();
       expect(find.text('Player 1’s Crest (2)'), findsOneWidget);
       expect(find.text('Energy Generator'), findsOneWidget);
@@ -396,7 +408,7 @@ void main() {
     final card = you.soul.last;
 
     await pumpBoard(tester, game.mine);
-    await tester.tap(find.text('Soul ${you.soul.length}').last);
+    await tapOn(tester, find.byKey(const ValueKey('remote-pile-my-Soul')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey('soul-card-${card.instanceId}')));
     await tester.pumpAndSettle();
@@ -410,7 +422,7 @@ void main() {
     // The other player sees it bound, on the table too, and cannot move it.
     await pumpBoard(tester, game.theirs);
     expect(find.byKey(const ValueKey('remote-bind-their-0')), findsOneWidget);
-    await tester.tap(find.text('Bind 1'));
+    await tapOn(tester, find.byKey(const ValueKey('remote-pile-their-Bind')));
     await tester.pumpAndSettle();
     expect(find.text(card.name), findsWidgets);
     expect(find.byKey(ValueKey('move-bound-${card.instanceId}')), findsNothing);
@@ -418,7 +430,7 @@ void main() {
     await tester.pumpAndSettle();
 
     await pumpBoard(tester, game.mine);
-    await tester.tap(find.text('Bind 1'));
+    await tapOn(tester, find.byKey(const ValueKey('remote-pile-my-Bind')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(ValueKey('move-bound-${card.instanceId}')));
     await tester.pumpAndSettle();
@@ -501,5 +513,61 @@ void main() {
     // The other board sees it too.
     await pumpBoard(tester, other);
     expect(find.byKey(const ValueKey('remote-legion-990203')), findsOneWidget);
+  });
+
+  /// Drags hand card [id] upward out of the hand and lets go over [target].
+  Future<void> dragTo(WidgetTester tester, int id, Finder target) async {
+    await tester.ensureVisible(target);
+    await tester.pumpAndSettle();
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.byKey(ValueKey('hand-$id'))),
+    );
+    await gesture.moveBy(const Offset(0, -30));
+    await tester.pump();
+    await gesture.moveTo(tester.getCenter(target));
+    await tester.pump();
+    await gesture.up();
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a card dragged to your drop is discarded', (tester) async {
+    final game = await hosted();
+    game.mine.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    game.theirs.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    await pumpBoard(tester, game.mine);
+    final you = game.host.state.you;
+    final discarded = you.hand.first;
+
+    await dragTo(
+      tester,
+      discarded.instanceId,
+      find.byKey(const ValueKey('remote-pile-my-Drop')),
+    );
+
+    expect(you.drop, contains(discarded));
+    expect(you.hand, isNot(contains(discarded)));
+  });
+
+  testWidgets('a unit dragged to your circle is called there', (tester) async {
+    final game = await hosted();
+    game.mine.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    game.theirs.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    await pumpBoard(tester, game.mine);
+    await tester.tap(find.widgetWithText(FilledButton, 'Next'));
+    await tester.pumpAndSettle();
+    final you = game.host.state.you;
+    expect(game.host.state.phase, PlaytestPhase.main);
+    final unit = card(9200, 'Dragged', '', grade: 0);
+    you.hand.add(unit);
+    game.host.broadcast();
+    await tester.pumpAndSettle();
+
+    await dragTo(
+      tester,
+      unit.instanceId,
+      find.byKey(const ValueKey('my-frontLeft')),
+    );
+
+    expect(you.field[Circle.frontLeft]?.card, unit);
   });
 }

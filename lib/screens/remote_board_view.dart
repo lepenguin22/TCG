@@ -16,6 +16,7 @@ import '../playtest/playtest_state.dart';
 import '../theme.dart';
 import '../widgets/card_image.dart';
 import '../widgets/table_cards.dart';
+import 'play_mat.dart';
 import 'playtest_screen.dart'
     show MarkerBadge, OrderTokenPicker, costLabel, phaseColor;
 
@@ -264,68 +265,73 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
     return Column(
       children: [
         Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-            child: Column(
-              children: [
-                _SideStrip(
-                  side: snapshot.them,
-                  board: board,
-                  mine: false,
-                  active: snapshot.activeName == snapshot.them.name,
-                  phase: snapshot.phase,
-                ),
-                const SizedBox(height: 6),
-                _Table(side: snapshot.them, board: board, mine: false),
-                _Field(
-                  side: snapshot.them,
-                  board: board,
-                  mine: false,
-                  selected: null,
-                  onTap: _tapTheirCircle,
-                ),
-                const SizedBox(height: 10),
-                _Middle(
-                  snapshot: snapshot,
-                  board: board,
-                  // Your own heal can be asked again, to change what it took.
-                  onTapCheck: (check) {
-                    if (check.healedId != null &&
-                        check.sideName == snapshot.me.name) {
-                      _healSheet(check.cardId);
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
-                _Field(
-                  side: snapshot.me,
-                  board: board,
-                  mine: true,
-                  selected: _attacker,
-                  onTap: _tapMyCircle,
-                ),
-                _Table(
-                  side: snapshot.me,
-                  board: board,
-                  mine: true,
-                  onRemoveOrder: _removeOrder,
-                  onBoundCard: _boundCard,
-                  below: true,
-                ),
-                const SizedBox(height: 6),
-                _SideStrip(
-                  side: snapshot.me,
-                  board: board,
-                  mine: true,
-                  active: snapshot.myTurn,
-                  phase: snapshot.phase,
-                  onPlayFromDrop: _playFromDrop,
-                  onRemoveOrder: _removeOrder,
-                  onSoulCard: _soulCard,
-                  onBoundCard: _boundCard,
-                  onAutoModCard: _autoModCard,
-                ),
-              ],
+          child: PlayMat(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+              child: Column(
+                children: [
+                  _SideStrip(
+                    side: snapshot.them,
+                    board: board,
+                    mine: false,
+                    active: snapshot.activeName == snapshot.them.name,
+                    phase: snapshot.phase,
+                  ),
+                  const SizedBox(height: 6),
+                  _Table(side: snapshot.them, board: board, mine: false),
+                  _Field(
+                    side: snapshot.them,
+                    board: board,
+                    mine: false,
+                    selected: null,
+                    onTap: _tapTheirCircle,
+                  ),
+                  const SizedBox(height: 10),
+                  _Middle(
+                    snapshot: snapshot,
+                    board: board,
+                    onDrop: _dropOnGuardian,
+                    // Your own heal can be asked again, to change what it took.
+                    onTapCheck: (check) {
+                      if (check.healedId != null &&
+                          check.sideName == snapshot.me.name) {
+                        _healSheet(check.cardId);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  _Field(
+                    side: snapshot.me,
+                    board: board,
+                    mine: true,
+                    selected: _attacker,
+                    onTap: _tapMyCircle,
+                    onDrop: _dropOnCircle,
+                  ),
+                  _Table(
+                    side: snapshot.me,
+                    board: board,
+                    mine: true,
+                    onRemoveOrder: _removeOrder,
+                    onBoundCard: _boundCard,
+                    below: true,
+                  ),
+                  const SizedBox(height: 6),
+                  _SideStrip(
+                    side: snapshot.me,
+                    board: board,
+                    mine: true,
+                    active: snapshot.myTurn,
+                    phase: snapshot.phase,
+                    onPlayFromDrop: _playFromDrop,
+                    onRemoveOrder: _removeOrder,
+                    onSoulCard: _soulCard,
+                    onBoundCard: _boundCard,
+                    onAutoModCard: _autoModCard,
+                    onDropCard: _dropOnPile,
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -335,6 +341,51 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
         _controls(),
       ],
     );
+  }
+
+  // ------------------------------------------------------------ drag and drop
+  //
+  // A card dragged out of the hand asks the host for what the same card's
+  // sheet would: the host checks the rules again, so these only decide what
+  // lights up and what is worth asking.
+
+  /// What dropping hand card [id] on your [circle] would ask for.
+  VoidCallback? _dropOnCircle(Circle circle, int id) {
+    final face = board.cardOf(id);
+    if (face == null || !face.isUnit || !snapshot.myTurn) return null;
+    if (snapshot.attack != null) return null;
+    if (circle == Circle.vanguard && snapshot.phase == PlaytestPhase.ride) {
+      return () => ask(PlaytestIntent(IntentKind.ride, card: id));
+    }
+    if (circle.isRearGuard &&
+        (snapshot.phase == PlaytestPhase.main ||
+            snapshot.phase == PlaytestPhase.battle)) {
+      return () =>
+          ask(PlaytestIntent(IntentKind.call, card: id, circle: circle));
+    }
+    return null;
+  }
+
+  /// What dropping hand card [id] on the guardian circle would ask for.
+  VoidCallback? _dropOnGuardian(int id) {
+    final face = board.cardOf(id);
+    final guarding = snapshot.attack != null && !snapshot.myTurn;
+    if (face == null || !guarding || !face.canGuard) return null;
+    return () => ask(PlaytestIntent(IntentKind.guard, card: id));
+  }
+
+  /// What dropping hand card [id] on your pile [label] would ask for.
+  VoidCallback? _dropOnPile(String label, int id) {
+    final face = board.cardOf(id);
+    if (face == null || !snapshot.me.handIds.contains(id)) return null;
+    return switch (label) {
+      'Drop' => () => ask(PlaytestIntent(IntentKind.discard, card: id)),
+      'Soul' => () => ask(PlaytestIntent(IntentKind.handToSoul, card: id)),
+      'Orders' when face.isSetOrder && snapshot.myTurn => () => ask(
+        PlaytestIntent(IntentKind.playSetOrder, card: id),
+      ),
+      _ => null,
+    };
   }
 
   void _tapMyCircle(Circle circle) {
@@ -1489,11 +1540,12 @@ class _PhaseBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final current = _turnPhases.indexOf(phase);
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       child: Row(
         children: [
-          for (final each in _turnPhases)
+          for (final (index, each) in _turnPhases.indexed)
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -1517,6 +1569,11 @@ class _PhaseBar extends StatelessWidget {
                             : AppColors.textMuted,
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
+                        letterSpacing: 0.6,
+                        // A phase already played is struck off.
+                        decoration: current >= 0 && index < current
+                            ? TextDecoration.lineThrough
+                            : null,
                       ),
                     ),
                   ),
@@ -1542,6 +1599,7 @@ class _SideStrip extends StatelessWidget {
     this.onSoulCard,
     this.onBoundCard,
     this.onAutoModCard,
+    this.onDropCard,
   });
 
   final SideSnapshot side;
@@ -1549,6 +1607,9 @@ class _SideStrip extends StatelessWidget {
   final bool mine;
   final bool active;
   final PlaytestPhase phase;
+
+  /// What dropping a card from hand on one of this player's piles asks for.
+  final VoidCallback? Function(String pile, int id)? onDropCard;
   final void Function(int id)? onPlayFromDrop;
 
   /// Taking one of this player's own set orders off the table.
@@ -1567,6 +1628,9 @@ class _SideStrip extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       decoration: BoxDecoration(
+        color: active
+            ? colour.withValues(alpha: 0.05)
+            : MatColors.clothEdge.withValues(alpha: 0.35),
         border: Border.all(
           color: active ? colour : AppColors.border,
           width: active ? 2 : 1,
@@ -1596,10 +1660,35 @@ class _SideStrip extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 4),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
+          // The damage zone as the cards in it: six places, a spent card
+          // face down.
+          Row(
+            key: ValueKey('remote-damage-${mine ? 'my' : 'their'}'),
             children: [
+              for (var i = 0; i < 6; i += 1)
+                Padding(
+                  padding: const EdgeInsets.only(right: 3),
+                  child: _DamageCard(
+                    id: i < side.damageIds.length ? side.damageIds[i] : null,
+                    spent:
+                        i < side.damageIds.length &&
+                        side.spentDamage.contains(side.damageIds[i]),
+                    board: board,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 4,
+            runSpacing: 4,
+            children: [
+              MatPile(
+                key: ValueKey('remote-pile-${mine ? 'my' : 'their'}-Deck'),
+                label: 'Deck',
+                count: side.deckCount,
+                faceDown: true,
+              ),
               for (final pile in [
                 ('Drop', side.dropIds),
                 ('Soul', side.soulIds),
@@ -1613,10 +1702,16 @@ class _SideStrip extends StatelessWidget {
                 if (side.autoModIds.isNotEmpty) ('AutoMOD', side.autoModIds),
               ])
                 _PileChip(
+                  key: ValueKey(
+                    'remote-pile-${mine ? 'my' : 'their'}-${pile.$1}',
+                  ),
                   label: pile.$1,
                   cards: pile.$2,
                   board: board,
                   owner: side.name,
+                  accept: mine && onDropCard != null
+                      ? (id) => onDropCard!(pile.$1, id)
+                      : null,
                   // Cards work out of your own drop zone, and often in the
                   // middle of somebody else's attack. A set order comes off
                   // the table the same way: only its owner may move it.
@@ -1678,8 +1773,56 @@ class _Count extends StatelessWidget {
 }
 
 /// A public pile, which either player may look through.
+/// One place in the damage zone: empty, a card face up, or a card spent on a
+/// counter-blast and turned face down.
+class _DamageCard extends StatelessWidget {
+  const _DamageCard({
+    required this.id,
+    required this.spent,
+    required this.board,
+  });
+
+  final int? id;
+  final bool spent;
+  final RemoteBoard board;
+
+  @override
+  Widget build(BuildContext context) {
+    final face = id == null ? null : board.cardOf(id!);
+    return Container(
+      width: 20,
+      height: 28,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(3),
+        border: Border.all(
+          color: id == null
+              ? MatColors.line
+              : spent
+              ? MatColors.backTrim
+              : AppColors.danger,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: id == null
+          ? null
+          : spent
+          ? const CardBack()
+          : Stack(
+              fit: StackFit.expand,
+              children: [
+                Container(color: AppColors.danger.withValues(alpha: 0.6)),
+                if (face?.imageUrl?.isNotEmpty ?? false)
+                  CardImage(url: face!.imageUrl, width: 20),
+              ],
+            ),
+    );
+  }
+}
+
 class _PileChip extends StatelessWidget {
   const _PileChip({
+    super.key,
+    this.accept,
     required this.label,
     required this.cards,
     required this.board,
@@ -1701,8 +1844,18 @@ class _PileChip extends StatelessWidget {
   final String playLabel;
   final String playKeyPrefix;
 
+  /// What dropping a card from hand here asks for, if anything.
+  final VoidCallback? Function(int id)? accept;
+
   @override
   Widget build(BuildContext context) {
+    final take = accept;
+    if (take == null) return _chip(context, false);
+    return CardDrop<int>(accept: take, builder: (lit) => _chip(context, lit));
+  }
+
+  Widget _chip(BuildContext context, bool dragOver) {
+    final top = cards.isEmpty ? null : board.cardOf(cards.last);
     return GestureDetector(
       // The whole chip, not just the letters on it: a chip is a small target
       // already without asking for the text to be hit exactly.
@@ -1719,17 +1872,14 @@ class _PileChip extends StatelessWidget {
               playLabel: playLabel,
               playKeyPrefix: playKeyPrefix,
             ),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceAlt,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: AppColors.border),
-        ),
-        child: Text(
-          '$label ${cards.length}',
-          style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
-        ),
+      child: MatPile(
+        label: label,
+        count: cards.length,
+        dragOver: dragOver,
+        // The G zone is face down until a card in it is used.
+        faceDown: label == 'G',
+        hasTop: top != null,
+        topImage: top?.imageUrl,
       ),
     );
   }
@@ -1906,6 +2056,7 @@ class _Field extends StatelessWidget {
     required this.mine,
     required this.selected,
     required this.onTap,
+    this.onDrop,
   });
 
   final SideSnapshot side;
@@ -1914,6 +2065,9 @@ class _Field extends StatelessWidget {
   final Circle? selected;
   final void Function(Circle circle) onTap;
 
+  /// What dropping a card from hand on one of these circles asks for.
+  final VoidCallback? Function(Circle circle, int id)? onDrop;
+
   static const _front = [Circle.frontLeft, Circle.vanguard, Circle.frontRight];
   static const _back = [Circle.backLeft, Circle.backCenter, Circle.backRight];
 
@@ -1921,7 +2075,24 @@ class _Field extends StatelessWidget {
   Widget build(BuildContext context) {
     // Your own front row sits nearest the middle, and so does theirs: the
     // two boards face each other the way they would on a table.
-    final rows = mine ? [_front, _back] : [_back, _front];
+    // Their left is on your right, too, as it is across a real mat.
+    final rows = mine
+        ? [_front, _back]
+        : [_back.reversed.toList(), _front.reversed.toList()];
+    // Held to the width of a phone's field, so a tablet or a desktop window
+    // does not draw each circle a quarter of the screen tall.
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: maxWidth),
+        child: _rows(rows),
+      ),
+    );
+  }
+
+  /// How wide the field is allowed to get.
+  static const maxWidth = 420.0;
+
+  Widget _rows(List<List<Circle>> rows) {
     return Column(
       children: [
         for (final row in rows)
@@ -1937,6 +2108,10 @@ class _Field extends StatelessWidget {
                         key: ValueKey(
                           '${mine ? 'my' : 'their'}-${circle.name}',
                         ),
+                        circle: circle,
+                        accept: onDrop == null
+                            ? null
+                            : (id) => onDrop!(circle, id),
                         unit: side.units[circle],
                         face: side.units[circle] == null
                             ? null
@@ -1967,6 +2142,7 @@ class _Field extends StatelessWidget {
 class _UnitCell extends StatelessWidget {
   const _UnitCell({
     super.key,
+    required this.circle,
     required this.unit,
     required this.face,
     required this.selected,
@@ -1974,8 +2150,10 @@ class _UnitCell extends StatelessWidget {
     this.mate,
     this.markers = const [],
     this.markersKey,
+    this.accept,
   });
 
+  final Circle circle;
   final UnitSnapshot? unit;
   final GameCard? face;
 
@@ -1989,69 +2167,35 @@ class _UnitCell extends StatelessWidget {
   final bool selected;
   final VoidCallback onTap;
 
+  /// What dropping a card from hand here asks for, if anything.
+  final VoidCallback? Function(int id)? accept;
+
   @override
   Widget build(BuildContext context) {
-    final power = face == null
-        ? null
-        : face!.power +
-              (unit?.powerBonus ?? 0) +
-              (unit?.battleBonus ?? 0) +
-              (unit?.circleBonus ?? 0);
+    final take = accept;
+    if (take == null) return _cell(false);
+    return CardDrop<int>(accept: take, builder: _cell);
+  }
+
+  Widget _cell(bool dragOver) {
+    final lit = selected || dragOver;
+    final here = unit;
     return GestureDetector(
       onTap: onTap,
-      child: Container(
-        height: 78,
-        padding: const EdgeInsets.all(4),
-        decoration: BoxDecoration(
-          color: unit == null ? AppColors.bg : AppColors.surfaceAlt,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: selected
-                ? AppColors.accent
-                : unit?.rested ?? false
-                ? AppColors.textFaint
-                : AppColors.border,
-            width: selected ? 2 : 1,
-          ),
-        ),
+      child: AspectRatio(
+        aspectRatio: 1.05,
         child: Stack(
           fit: StackFit.expand,
           children: [
-            unit == null
-                ? const SizedBox.shrink()
-                : Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Expanded(
-                        child: CardImage(url: face?.imageUrl, width: 34),
-                      ),
-                      Text(
-                        mate == null
-                            ? face?.name ?? 'A unit'
-                            : 'D-Legion · ${mate!.name}',
-                        key: mate == null
-                            ? null
-                            : ValueKey('remote-legion-${mate!.instanceId}'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: mate == null
-                              ? AppColors.text
-                              : const Color(0xFFF5A35B),
-                          fontSize: 10,
-                        ),
-                      ),
-                      Text(
-                        '${power ?? ''}'
-                        '${unit!.rested ? ' · rested' : ''}',
-                        style: const TextStyle(
-                          color: AppColors.textMuted,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
+            if (here == null)
+              MatRing(
+                label: circle == Circle.vanguard ? 'VC' : 'RC',
+                doubled: circle == Circle.vanguard,
+                lit: lit,
+                colour: lit ? AppColors.accent : MatColors.line,
+              )
+            else
+              _occupied(here, lit),
             if (markers.isNotEmpty)
               Positioned(
                 left: 0,
@@ -2063,6 +2207,128 @@ class _UnitCell extends StatelessWidget {
       ),
     );
   }
+
+  Widget _occupied(UnitSnapshot unit, bool lit) {
+    final power = face == null
+        ? null
+        : face!.power + unit.powerBonus + unit.battleBonus + unit.circleBonus;
+    final powered =
+        unit.powerBonus > 0 || unit.battleBonus > 0 || unit.circleBonus > 0;
+    final critical = 1 + unit.criticalBonus;
+    final art = CardImage(url: face?.imageUrl, width: 140);
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surfaceAlt,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: lit ? AppColors.accent : AppColors.border,
+          width: lit ? 2 : 1,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final big = (box.maxWidth * 0.17).clamp(11.0, 20.0);
+          final small = (big * 0.55).clamp(8.0, 11.0);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              // A locked unit is face down; a rested one is turned sideways.
+              if (unit.locked)
+                const CardBack()
+              else if (unit.rested)
+                Opacity(
+                  opacity: 0.8,
+                  child: RotatedBox(quarterTurns: 1, child: art),
+                )
+              else
+                art,
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.black.withValues(alpha: 0),
+                        Colors.black.withValues(alpha: 0.85),
+                      ],
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        unit.locked
+                            ? 'Locked'
+                            : mate == null
+                            ? face?.name ?? 'A unit'
+                            : 'D-Legion · ${mate!.name}',
+                        key: mate == null
+                            ? null
+                            : ValueKey('remote-legion-${mate!.instanceId}'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: mate == null
+                              ? Colors.white70
+                              : const Color(0xFFF5A35B),
+                          fontSize: small,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (!unit.locked)
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.baseline,
+                          textBaseline: TextBaseline.alphabetic,
+                          children: [
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  '${power ?? ''}',
+                                  style: TextStyle(
+                                    fontSize: big,
+                                    height: 1.1,
+                                    fontStyle: FontStyle.italic,
+                                    fontWeight: FontWeight.w900,
+                                    color: powered
+                                        ? AppColors.success
+                                        : Colors.white,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const Spacer(),
+                            Text(
+                              '★$critical',
+                              style: TextStyle(
+                                fontSize: small + 1,
+                                fontStyle: FontStyle.italic,
+                                fontWeight: FontWeight.w800,
+                                color: unit.criticalBonus > 0
+                                    ? AppColors.warning
+                                    : Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }
 
 /// The attack on the table, and what the checks have turned up.
@@ -2071,17 +2337,52 @@ class _Middle extends StatelessWidget {
     required this.snapshot,
     required this.board,
     required this.onTapCheck,
+    required this.onDrop,
   });
 
   final PlaytestSnapshot snapshot;
   final RemoteBoard board;
   final void Function(CheckSnapshot check) onTapCheck;
 
+  /// What dropping a card from hand on the guardian circle asks for.
+  final VoidCallback? Function(int id) onDrop;
+
   @override
   Widget build(BuildContext context) {
     final attack = snapshot.attack;
     return Column(
       children: [
+        // The middle of the mat, with the guardian circle printed on it. A
+        // shield dragged here guards.
+        SizedBox(
+          height: 34,
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: Center(
+                  child: Container(height: 1, color: MatColors.line),
+                ),
+              ),
+              Center(
+                child: SizedBox.square(
+                  dimension: 34,
+                  child: CardDrop<int>(
+                    accept: onDrop,
+                    builder: (lit) => MatRing(
+                      key: const ValueKey('remote-guardian-circle'),
+                      label: 'GC',
+                      lit: attack != null || lit,
+                      colour: attack?.perfectGuarded == true
+                          ? AppColors.success
+                          : MatColors.line,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (attack != null) const SizedBox(height: 6),
         if (attack != null)
           Container(
             width: double.infinity,
@@ -2124,7 +2425,8 @@ class _Middle extends StatelessWidget {
   }
 }
 
-/// Your hand, along the bottom.
+/// Your hand, along the bottom, fanned as it is held. A card dragged up out
+/// of it asks for whatever it is let go on.
 class _Hand extends StatelessWidget {
   const _Hand({
     required this.snapshot,
@@ -2136,29 +2438,99 @@ class _Hand extends StatelessWidget {
   final RemoteBoard board;
   final void Function(int id) onTap;
 
+  static const _width = 60.0;
+
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 112,
+      height: _width / cardAspectRatio + 16 + 8,
       decoration: const BoxDecoration(
         color: AppColors.surface,
         border: Border(top: BorderSide(color: AppColors.border)),
       ),
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        children: [
+      child: FannedHand(
+        cardWidth: _width,
+        cards: [
           for (final id in snapshot.me.handIds)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: GestureDetector(
-                key: ValueKey('hand-$id'),
-                onTap: () => onTap(id),
-                child: _CardTile(face: board.cardOf(id), width: 60),
+            _HandCard(
+              key: ValueKey('hand-$id'),
+              id: id,
+              face: board.cardOf(id),
+              onTap: () => onTap(id),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HandCard extends StatelessWidget {
+  const _HandCard({
+    super.key,
+    required this.id,
+    required this.face,
+    required this.onTap,
+  });
+
+  final int id;
+  final GameCard? face;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final card = face;
+    final art = CardImage(url: card?.imageUrl, width: _Hand._width);
+    final tile = GestureDetector(
+      onTap: onTap,
+      child: Stack(
+        children: [
+          art,
+          if (card != null)
+            Positioned(
+              left: 0,
+              top: 0,
+              child: Container(
+                color: Colors.black.withValues(alpha: 0.7),
+                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                child: Text(
+                  'G${card.grade}',
+                  style: const TextStyle(
+                    fontSize: 9,
+                    color: Colors.white,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          if (card?.trigger != null)
+            Positioned(
+              left: 0,
+              top: 14,
+              child: Container(
+                color: triggerTagColour(card!.trigger!),
+                padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
+                child: Text(
+                  triggerTagLabel(card.trigger!),
+                  style: const TextStyle(
+                    fontSize: 8,
+                    color: Colors.black,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
               ),
             ),
         ],
       ),
+    );
+    return Draggable<int>(
+      data: id,
+      affinity: Axis.vertical,
+      feedback: Material(
+        color: Colors.transparent,
+        child: Opacity(opacity: 0.9, child: art),
+      ),
+      childWhenDragging: Opacity(opacity: 0.3, child: tile),
+      child: tile,
     );
   }
 }

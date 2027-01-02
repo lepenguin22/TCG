@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../theme.dart';
+import '../widgets/card_image.dart';
+
 /// The colours of the play mat the board is drawn on.
 ///
 /// A real table has a mat under the cards, printed with where each one goes,
@@ -231,4 +234,253 @@ class _EmblemPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_EmblemPainter oldDelegate) => false;
+}
+
+/// Lets a card be dropped on [child], doing what [accept] says for it; [lit]
+/// builds the child with whether a card that can be dropped is over it.
+class CardDrop<T extends Object> extends StatelessWidget {
+  const CardDrop({super.key, required this.accept, required this.builder});
+
+  final VoidCallback? Function(T card) accept;
+  final Widget Function(bool lit) builder;
+
+  @override
+  Widget build(BuildContext context) {
+    return DragTarget<T>(
+      onWillAcceptWithDetails: (details) => accept(details.data) != null,
+      onAcceptWithDetails: (details) => accept(details.data)?.call(),
+      builder: (context, candidates, _) => builder(candidates.isNotEmpty),
+    );
+  }
+}
+
+/// The word a trigger is tagged with, in hand: short enough for a phone's
+/// cards.
+String triggerTagLabel(String trigger) => switch (trigger) {
+  'critical' => 'CRIT',
+  _ => trigger.toUpperCase(),
+};
+
+/// The colour a trigger is tagged in, in hand.
+Color triggerTagColour(String trigger) => switch (trigger) {
+  'critical' => AppColors.warning,
+  'draw' => const Color(0xFF6FB7FF),
+  'front' => const Color(0xFFFF9F5A),
+  'heal' => AppColors.success,
+  'over' => const Color(0xFFC49BFF),
+  _ => AppColors.textMuted,
+};
+
+/// A hand held the way a hand is held: fanned out in a shallow arc,
+/// overlapping once there are more cards than fit side by side.
+///
+/// The card under the pointer lifts out of the fan and comes to the front,
+/// as does the card picked up to be called. However far the cards overlap,
+/// at least the middle of each stays uncovered, so every card can still be
+/// tapped; past that the fan scrolls.
+class FannedHand extends StatefulWidget {
+  const FannedHand({
+    super.key,
+    required this.cards,
+    required this.cardWidth,
+    this.held = -1,
+  });
+
+  final List<Widget> cards;
+  final double cardWidth;
+
+  /// The card picked up to be called, if one is.
+  final int held;
+
+  @override
+  State<FannedHand> createState() => FannedHandState();
+}
+
+class FannedHandState extends State<FannedHand> {
+  int? _hovered;
+
+  static const _gap = 6.0;
+  static const _pad = 10.0;
+
+  /// How far cards may overlap: each shows at least this share of itself
+  /// from under the next, which leaves its middle clear to tap.
+  static const _tightest = 0.62;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.cards.length;
+    final width = widget.cardWidth;
+    final height = width / cardAspectRatio;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = constraints.maxWidth - _pad * 2;
+        final step = count < 2
+            ? 0.0
+            : ((room - width) / (count - 1)).clamp(
+                width * _tightest,
+                width + _gap,
+              );
+        final span = width + step * (count - 1);
+        final middle = (count - 1) / 2;
+        // Tilt less the more cards there are, so a big hand does not fan
+        // into a circle.
+        final tilt = count < 2 ? 0.0 : (0.2 / count).clamp(0.0, 0.05);
+        final front = _hovered ?? (widget.held >= 0 ? widget.held : null);
+
+        Widget place(int i) {
+          final offset = i - middle;
+          final lifted = i == front;
+          final drop = middle == 0
+              ? 0.0
+              : (offset / middle) * (offset / middle) * 4;
+          return Positioned(
+            left: step * i,
+            top: 8 + (lifted ? -6 : drop),
+            width: width + 4,
+            height: height + 4,
+            child: MouseRegion(
+              onEnter: (_) => setState(() => _hovered = i),
+              onExit: (_) {
+                if (_hovered == i) setState(() => _hovered = null);
+              },
+              child: Transform.rotate(
+                angle: lifted ? 0 : offset * tilt,
+                alignment: Alignment.bottomCenter,
+                child: widget.cards[i],
+              ),
+            ),
+          );
+        }
+
+        final order = [
+          for (var i = 0; i < count; i += 1)
+            if (i != front) i,
+          ?front,
+        ];
+        final fan = SizedBox(
+          width: span + 4,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [for (final i in order) place(i)],
+          ),
+        );
+        // Centred when it fits, scrolled when even the tightest fan does not.
+        return span <= room
+            ? Center(child: fan)
+            : SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: _pad),
+                child: fan,
+              );
+      },
+    );
+  }
+}
+
+/// A pile on the mat, drawn as the cards it is: a face-down pile as a card
+/// back, a face-up one as its top card, an empty one as the outline the mat
+/// prints where it goes. The count is over the card, the name under it.
+class MatPile extends StatelessWidget {
+  const MatPile({
+    super.key,
+    required this.label,
+    required this.count,
+    this.onTap,
+    this.highlight = false,
+    this.dragOver = false,
+    this.faceDown = false,
+    this.hasTop = false,
+    this.topImage,
+  });
+
+  final String label;
+  final int count;
+  final VoidCallback? onTap;
+  final bool highlight;
+
+  /// Whether a card that can be dropped here is being held over it.
+  final bool dragOver;
+
+  /// Whether the pile is face down, like the deck.
+  final bool faceDown;
+
+  /// Whether a face-up pile shows its top card, and that card's art.
+  final bool hasTop;
+  final String? topImage;
+
+  static const width = 40.0;
+  static const height = 52.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final lit = highlight || dragOver;
+    final face = count == 0
+        ? null
+        : faceDown
+        ? const CardBack()
+        : !hasTop
+        ? null
+        : Opacity(
+            opacity: 0.75,
+            child: CardImage(url: topImage, width: width),
+          );
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: width,
+        height: height,
+        decoration: BoxDecoration(
+          color: MatColors.clothEdge.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: dragOver
+                ? MatColors.glow
+                : highlight
+                ? AppColors.accent
+                : MatColors.line,
+            width: lit ? 2 : 1,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            ?face,
+            Center(
+              child: Text(
+                '$count',
+                style: const TextStyle(
+                  color: AppColors.text,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                  shadows: [Shadow(blurRadius: 4)],
+                ),
+              ),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                color: MatColors.clothEdge.withValues(alpha: 0.75),
+                padding: const EdgeInsets.symmetric(vertical: 1),
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.fade,
+                  softWrap: false,
+                  style: matLabelStyle.copyWith(
+                    fontSize: 8,
+                    letterSpacing: 0.4,
+                    color: highlight ? AppColors.accent : MatColors.label,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
