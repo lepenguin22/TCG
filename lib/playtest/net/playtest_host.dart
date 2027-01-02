@@ -570,6 +570,8 @@ class PlaytestHost {
         final card = _inHand(side, intent.card);
         if (card == null) return _refuse(side, 'no such card in hand');
         engine.handToSoul(side, card);
+      case IntentKind.sortHand:
+        engine.sortHand(side);
       case IntentKind.bottomDeck:
         final card = _inHand(side, intent.card);
         if (card == null) return _refuse(side, 'no such card in hand');

@@ -616,13 +616,7 @@ class PlaytestController extends ChangeNotifier {
   /// Puts [side]'s hand in order: by grade, then by name, with the order
   /// the cards were drawn in breaking ties, so sorting twice changes nothing.
   void sortHand(PlaytestSide side) {
-    side.hand.sort(
-      (a, b) => a.grade != b.grade
-          ? a.grade.compareTo(b.grade)
-          : a.name != b.name
-          ? a.name.compareTo(b.name)
-          : a.instanceId.compareTo(b.instanceId),
-    );
+    engine.sortHand(side);
     _sync();
   }
 

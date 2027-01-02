@@ -1,5 +1,6 @@
 import 'dart:math';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tcg_decks/models/card_definition.dart';
@@ -569,5 +570,53 @@ void main() {
     );
 
     expect(you.field[Circle.frontLeft]?.card, unit);
+  });
+
+  testWidgets('sorting asks the host, and the hand comes back in order', (
+    tester,
+  ) async {
+    final game = await hosted();
+    game.mine.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    game.theirs.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    await pumpBoard(tester, game.mine);
+    final you = game.host.state.you;
+
+    await tester.tap(find.byKey(const ValueKey('remote-sort-hand')));
+    await tester.pumpAndSettle();
+
+    final grades = [for (final card in you.hand) card.grade];
+    expect(grades, [...grades]..sort());
+    expect(game.mine.snapshot!.me.handIds, [
+      for (final card in you.hand) card.instanceId,
+    ], reason: 'the board shows the hand in the host\u2019s order');
+  });
+
+  testWidgets('a wide window reads the card under the pointer', (tester) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final game = await hosted();
+    game.mine.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    game.theirs.ask(const PlaytestIntent(IntentKind.confirmMulligan));
+    await pumpBoard(tester, game.mine);
+    expect(find.byKey(const ValueKey('card-reader')), findsNothing);
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+    final vanguard = find.byKey(const ValueKey('my-vanguard'));
+    await tester.ensureVisible(vanguard);
+    await tester.pumpAndSettle();
+    await mouse.moveTo(tester.getCenter(vanguard));
+    await tester.pump();
+
+    final name = game.host.state.you.vanguard!.card.name;
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('card-reader')),
+        matching: find.text(name),
+      ),
+      findsOneWidget,
+    );
   });
 }

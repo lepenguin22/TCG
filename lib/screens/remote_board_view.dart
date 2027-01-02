@@ -18,7 +18,8 @@ import '../widgets/card_image.dart';
 import '../widgets/table_cards.dart';
 import 'play_mat.dart';
 import 'playtest_screen.dart'
-    show MarkerBadge, OrderTokenPicker, costLabel, phaseColor;
+    show MarkerBadge, OrderTokenPicker, costLabel, phaseColor, wideBoardWidth;
+import 'card_reader.dart';
 
 /// The board of a game being played on another device.
 ///
@@ -64,6 +65,9 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
 
   RemoteBoard get board => widget.board;
 
+  /// The card a wide window's reader is showing.
+  final _reading = ValueNotifier<GameCard?>(null);
+
   /// The heals already put to this player, by the heal trigger's card, so
   /// each is asked about once.
   final Set<int> _healsOffered = {};
@@ -89,6 +93,7 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
   @override
   void dispose() {
     board.removeListener(_offerHeal);
+    _reading.dispose();
     super.dispose();
   }
 
@@ -136,6 +141,10 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
 
   @override
   Widget build(BuildContext context) {
+    return CardReader(notifier: _reading, child: _view());
+  }
+
+  Widget _view() {
     return ListenableBuilder(
       listenable: board,
       builder: (context, _) {
@@ -266,78 +275,85 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
       children: [
         Expanded(
           child: PlayMat(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-              child: Column(
-                children: [
-                  _SideStrip(
-                    side: snapshot.them,
-                    board: board,
-                    mine: false,
-                    active: snapshot.activeName == snapshot.them.name,
-                    phase: snapshot.phase,
-                  ),
-                  const SizedBox(height: 6),
-                  _Table(side: snapshot.them, board: board, mine: false),
-                  _Field(
-                    side: snapshot.them,
-                    board: board,
-                    mine: false,
-                    selected: null,
-                    onTap: _tapTheirCircle,
-                  ),
-                  const SizedBox(height: 10),
-                  _Middle(
-                    snapshot: snapshot,
-                    board: board,
-                    onDrop: _dropOnGuardian,
-                    // Your own heal can be asked again, to change what it took.
-                    onTapCheck: (check) {
-                      if (check.healedId != null &&
-                          check.sideName == snapshot.me.name) {
-                        _healSheet(check.cardId);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  _Field(
-                    side: snapshot.me,
-                    board: board,
-                    mine: true,
-                    selected: _attacker,
-                    onTap: _tapMyCircle,
-                    onDrop: _dropOnCircle,
-                  ),
-                  _Table(
-                    side: snapshot.me,
-                    board: board,
-                    mine: true,
-                    onRemoveOrder: _removeOrder,
-                    onBoundCard: _boundCard,
-                    below: true,
-                  ),
-                  const SizedBox(height: 6),
-                  _SideStrip(
-                    side: snapshot.me,
-                    board: board,
-                    mine: true,
-                    active: snapshot.myTurn,
-                    phase: snapshot.phase,
-                    onPlayFromDrop: _playFromDrop,
-                    onRemoveOrder: _removeOrder,
-                    onSoulCard: _soulCard,
-                    onBoundCard: _boundCard,
-                    onAutoModCard: _autoModCard,
-                    onDropCard: _dropOnPile,
-                  ),
-                ],
+            child: _withReader(
+              SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                child: Column(
+                  children: [
+                    _SideStrip(
+                      side: snapshot.them,
+                      board: board,
+                      mine: false,
+                      active: snapshot.activeName == snapshot.them.name,
+                      phase: snapshot.phase,
+                    ),
+                    const SizedBox(height: 6),
+                    _Table(side: snapshot.them, board: board, mine: false),
+                    _Field(
+                      side: snapshot.them,
+                      board: board,
+                      mine: false,
+                      selected: null,
+                      onTap: _tapTheirCircle,
+                    ),
+                    const SizedBox(height: 10),
+                    _Middle(
+                      snapshot: snapshot,
+                      board: board,
+                      onDrop: _dropOnGuardian,
+                      // Your own heal can be asked again, to change what it took.
+                      onTapCheck: (check) {
+                        if (check.healedId != null &&
+                            check.sideName == snapshot.me.name) {
+                          _healSheet(check.cardId);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    _Field(
+                      side: snapshot.me,
+                      board: board,
+                      mine: true,
+                      selected: _attacker,
+                      onTap: _tapMyCircle,
+                      onDrop: _dropOnCircle,
+                    ),
+                    _Table(
+                      side: snapshot.me,
+                      board: board,
+                      mine: true,
+                      onRemoveOrder: _removeOrder,
+                      onBoundCard: _boundCard,
+                      below: true,
+                    ),
+                    const SizedBox(height: 6),
+                    _SideStrip(
+                      side: snapshot.me,
+                      board: board,
+                      mine: true,
+                      active: snapshot.myTurn,
+                      phase: snapshot.phase,
+                      onPlayFromDrop: _playFromDrop,
+                      onRemoveOrder: _removeOrder,
+                      onSoulCard: _soulCard,
+                      onBoundCard: _boundCard,
+                      onAutoModCard: _autoModCard,
+                      onDropCard: _dropOnPile,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         ),
         // What one of your cards' abilities is waiting on.
         if (snapshot.prompts.isNotEmpty) _abilityBar(snapshot.prompts.first),
-        _Hand(snapshot: snapshot, board: board, onTap: (id) => _handSheet(id)),
+        _Hand(
+          snapshot: snapshot,
+          board: board,
+          onTap: (id) => _handSheet(id),
+          onSort: () => ask(const PlaytestIntent(IntentKind.sortHand)),
+        ),
         _controls(),
       ],
     );
@@ -386,6 +402,22 @@ class _RemoteBoardViewState extends State<RemoteBoardView> {
       ),
       _ => null,
     };
+  }
+
+  /// The board with a reader beside it, where the window is wide enough:
+  /// the last card the pointer was over, large enough to read.
+  Widget _withReader(Widget board) {
+    if (MediaQuery.sizeOf(context).width < wideBoardWidth) return board;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.fromLTRB(12, 8, 0, 8),
+          child: SizedBox(width: 220, child: CardReaderPanel()),
+        ),
+        Expanded(child: board),
+      ],
+    );
   }
 
   void _tapMyCircle(Circle circle) {
@@ -2209,6 +2241,13 @@ class _UnitCell extends StatelessWidget {
   }
 
   Widget _occupied(UnitSnapshot unit, bool lit) {
+    final card = face;
+    // A locked unit is face down, so there is nothing of it to read.
+    if (card == null || unit.locked) return _tile(unit, lit);
+    return Readable(card: card, child: _tile(unit, lit));
+  }
+
+  Widget _tile(UnitSnapshot unit, bool lit) {
     final power = face == null
         ? null
         : face!.power + unit.powerBonus + unit.battleBonus + unit.circleBonus;
@@ -2432,34 +2471,84 @@ class _Hand extends StatelessWidget {
     required this.snapshot,
     required this.board,
     required this.onTap,
+    required this.onSort,
   });
 
   final PlaytestSnapshot snapshot;
   final RemoteBoard board;
   final void Function(int id) onTap;
 
+  /// Asks for the hand in order, by grade.
+  final VoidCallback onSort;
+
   static const _width = 60.0;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: _width / cardAspectRatio + 16 + 8,
+      height: _width / cardAspectRatio + 16 + 8 + 18,
       decoration: const BoxDecoration(
         color: AppColors.surface,
         border: Border(top: BorderSide(color: AppColors.border)),
       ),
-      child: FannedHand(
-        cardWidth: _width,
-        cards: [
-          for (final id in snapshot.me.handIds)
-            _HandCard(
-              key: ValueKey('hand-$id'),
-              id: id,
-              face: board.cardOf(id),
-              onTap: () => onTap(id),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Your hand',
+                    style: TextStyle(
+                      color: AppColors.textFaint,
+                      fontSize: 10,
+                      letterSpacing: 0.6,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (snapshot.me.handIds.length > 1)
+                  InkWell(
+                    key: const ValueKey('remote-sort-hand'),
+                    onTap: onSort,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.sort, size: 12, color: AppColors.textMuted),
+                        SizedBox(width: 3),
+                        Text(
+                          'Sort by grade',
+                          style: TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
+          ),
+          Expanded(child: _fan()),
         ],
       ),
+    );
+  }
+
+  Widget _fan() {
+    return FannedHand(
+      cardWidth: _width,
+      cards: [
+        for (final id in snapshot.me.handIds)
+          _HandCard(
+            key: ValueKey('hand-$id'),
+            id: id,
+            face: board.cardOf(id),
+            onTap: () => onTap(id),
+          ),
+      ],
     );
   }
 }
@@ -2522,9 +2611,10 @@ class _HandCard extends StatelessWidget {
         ],
       ),
     );
-    return Draggable<int>(
+    final drag = Draggable<int>(
       data: id,
       affinity: Axis.vertical,
+      onDragStarted: card == null ? null : () => CardReader.show(context, card),
       feedback: Material(
         color: Colors.transparent,
         child: Opacity(opacity: 0.9, child: art),
@@ -2532,6 +2622,7 @@ class _HandCard extends StatelessWidget {
       childWhenDragging: Opacity(opacity: 0.3, child: tile),
       child: tile,
     );
+    return card == null ? drag : Readable(card: card, child: drag);
   }
 }
 
