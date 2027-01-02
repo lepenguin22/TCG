@@ -20,6 +20,7 @@ import '../theme.dart';
 import '../widgets/card_image.dart';
 import '../widgets/common.dart';
 import '../widgets/table_cards.dart';
+import 'card_reader.dart';
 import 'play_mat.dart';
 
 /// The playtest board.
@@ -55,6 +56,9 @@ class PlaytestScreen extends StatefulWidget {
 
 class _PlaytestScreenState extends State<PlaytestScreen> {
   PlaytestController? _controller;
+
+  /// The card a wide board's reader is showing.
+  final _reading = ValueNotifier<GameCard?>(null);
 
   /// Whether a heal is being asked about, so a second waits its turn
   /// rather than stacking a sheet on top of the first.
@@ -101,6 +105,7 @@ class _PlaytestScreenState extends State<PlaytestScreen> {
   @override
   void dispose() {
     _controller?.dispose();
+    _reading.dispose();
     super.dispose();
   }
 
@@ -109,6 +114,10 @@ class _PlaytestScreenState extends State<PlaytestScreen> {
     final controller = _controller;
     if (controller == null) return const SizedBox.shrink();
 
+    return CardReader(notifier: _reading, child: _screen(controller));
+  }
+
+  Widget _screen(PlaytestController controller) {
     return ChangeNotifierProvider<PlaytestController>.value(
       value: controller,
       child: Consumer<PlaytestController>(
@@ -223,6 +232,7 @@ class _PlaytestScreenState extends State<PlaytestScreen> {
   }
 
   void _restart(BuildContext context) {
+    _reading.value = null;
     setState(() {
       _controller?.dispose();
       _controller = PlaytestController(
@@ -1343,6 +1353,11 @@ class _BattleColumn extends StatelessWidget {
       children: [
         if (attack != null || checks.isNotEmpty) ...[
           _Middle(game: game),
+          const SizedBox(height: 10),
+        ],
+        // The last card the pointer was over, large enough to read.
+        if (CardReader.watch(context) != null) ...[
+          const CardReaderPanel(),
           const SizedBox(height: 10),
         ],
         Expanded(child: _LogPanel(game: game)),
@@ -3781,6 +3796,10 @@ class _CircleSlot extends StatelessWidget {
   }
 
   Widget _occupied(FieldUnit unit, Color borderColour) {
+    return Readable(card: unit.card, child: _tile(unit, borderColour));
+  }
+
+  Widget _tile(FieldUnit unit, Color borderColour) {
     return Container(
       decoration: BoxDecoration(
         color: AppColors.surfaceAlt,
@@ -4106,119 +4125,168 @@ class _UnitTile extends StatelessWidget {
     }
 
     final mate = unit.legionMate;
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        Opacity(
-          opacity: unit.rested ? 0.45 : 1,
-          child: CardImage(url: unit.card.imageUrl, width: 140),
-        ),
-        // The D-Legion partner stands beside the vanguard on its circle, so
-        // it is drawn there, smaller, in the top corner.
-        if (mate != null)
-          Align(
-            key: ValueKey('legion-mate-${mate.instanceId}'),
-            alignment: Alignment.topRight,
-            child: FractionallySizedBox(
-              widthFactor: 0.42,
-              child: Tooltip(
-                message: 'D-Legion: ${mate.name}',
-                child: AspectRatio(
-                  aspectRatio: cardAspectRatio,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: _legionColour, width: 1.5),
+    final power = unit.power + circlePower;
+    return LayoutBuilder(
+      builder: (context, box) {
+        // The numbers are sized to the circle, so a card reads the same on a
+        // phone's small circles and a desktop's large ones.
+        final big = (box.maxWidth * 0.17).clamp(11.0, 20.0);
+        final small = (big * 0.55).clamp(8.0, 11.0);
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // A rested unit is turned sideways, as it is on the table.
+            unit.rested
+                ? Opacity(
+                    opacity: 0.8,
+                    child: RotatedBox(
+                      key: ValueKey('rested-${unit.card.instanceId}'),
+                      quarterTurns: 1,
+                      child: CardImage(url: unit.card.imageUrl, width: 140),
                     ),
-                    child: Opacity(
-                      opacity: unit.rested ? 0.45 : 1,
-                      child: CardImage(url: mate.imageUrl, width: 60),
+                  )
+                : CardImage(url: unit.card.imageUrl, width: 140),
+            // The D-Legion partner stands beside the vanguard on its circle,
+            // so it is drawn there, smaller, in the top corner.
+            if (mate != null)
+              Align(
+                key: ValueKey('legion-mate-${mate.instanceId}'),
+                alignment: Alignment.topRight,
+                child: FractionallySizedBox(
+                  widthFactor: 0.42,
+                  child: Tooltip(
+                    message: 'D-Legion: ${mate.name}',
+                    child: AspectRatio(
+                      aspectRatio: cardAspectRatio,
+                      child: Container(
+                        decoration: BoxDecoration(
+                          border: Border.all(color: _legionColour, width: 1.5),
+                        ),
+                        child: CardImage(url: mate.imageUrl, width: 60),
+                      ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
-        if (mate != null)
-          Positioned(
-            left: 0,
-            top: 0,
-            child: Container(
-              color: _legionColour,
-              padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-              child: const Text(
-                'D-LEGION',
-                style: TextStyle(
-                  fontSize: 8,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.black,
+            if (mate != null)
+              Positioned(
+                left: 0,
+                top: 0,
+                child: Container(
+                  color: _legionColour,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 3,
+                    vertical: 1,
+                  ),
+                  child: const Text(
+                    'D-LEGION',
+                    style: TextStyle(
+                      fontSize: 8,
+                      fontWeight: FontWeight.w800,
+                      color: Colors.black,
+                    ),
+                  ),
+                ),
+              ),
+            // The card's name and numbers across the foot of the art, the
+            // way a card on a mat is read: power large, critical beside it.
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.black.withValues(alpha: 0),
+                      Colors.black.withValues(alpha: 0.85),
+                    ],
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      unit.card.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: small,
+                        color: Colors.white70,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        Flexible(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '$power',
+                              style: TextStyle(
+                                fontSize: big,
+                                height: 1.1,
+                                fontStyle: FontStyle.italic,
+                                fontWeight: FontWeight.w900,
+                                color: unit.powerBonus > 0 || circlePower > 0
+                                    ? AppColors.success
+                                    : Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                        // A hollowed unit is on loan: it fights this turn and
+                        // is retired at the end of it.
+                        if (unit.hollowed)
+                          Text(
+                            ' ☠',
+                            style: TextStyle(
+                              fontSize: small,
+                              color: AppColors.warning,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        // A unit given [Boost] by an ability is a booster for
+                        // the turn, which its grade would not tell you.
+                        if (unit.grantedBoost)
+                          Text(
+                            ' ⇧',
+                            style: TextStyle(
+                              fontSize: small,
+                              color: AppColors.accent,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        const Spacer(),
+                        Text(
+                          '★${unit.critical}',
+                          style: TextStyle(
+                            fontSize: small + 1,
+                            fontStyle: FontStyle.italic,
+                            color: unit.criticalBonus > 0
+                                ? AppColors.warning
+                                : unit.criticalBonus < 0
+                                ? AppColors.textFaint
+                                : Colors.white,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ),
-          ),
-        if (unit.rested)
-          const Center(
-            child: Icon(Icons.rotate_right, size: 18, color: Colors.white70),
-          ),
-        Positioned(
-          left: 0,
-          right: 0,
-          bottom: 0,
-          child: Container(
-            color: Colors.black.withValues(alpha: 0.7),
-            padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 1),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  '${unit.power + circlePower}',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
-                    color: unit.powerBonus > 0 || circlePower > 0
-                        ? AppColors.success
-                        : Colors.white,
-                  ),
-                ),
-                // A hollowed unit is on loan: it fights this turn and is
-                // retired at the end of it, which the board has to say.
-                if (unit.hollowed)
-                  const Text(
-                    ' ☠',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: AppColors.warning,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                // A unit given [Boost] by an ability is a booster for the
-                // turn, which is not something its grade would tell you.
-                if (unit.grantedBoost)
-                  const Text(
-                    ' ⇧',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: AppColors.accent,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                // One critical is the default and not worth the space; a
-                // unit carrying more, or reduced to none, is.
-                if (unit.criticalBonus != 0)
-                  Text(
-                    ' ★${unit.critical}',
-                    style: TextStyle(
-                      fontSize: 10,
-                      color: unit.criticalBonus > 0
-                          ? AppColors.warning
-                          : AppColors.textFaint,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ],
+          ],
+        );
+      },
     );
   }
 }
@@ -4766,16 +4834,42 @@ class _Hand extends StatelessWidget {
           // anything else on the strip.
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-            child: Text(
-              guarding
-                  ? '${side.name}\u2019s hand — guarding'
-                  : '${side.name}\u2019s hand',
-              style: const TextStyle(
-                color: AppColors.textFaint,
-                fontSize: 10,
-                letterSpacing: 0.6,
-                fontWeight: FontWeight.w700,
-              ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    guarding
+                        ? '${side.name}\u2019s hand — guarding'
+                        : '${side.name}\u2019s hand',
+                    style: const TextStyle(
+                      color: AppColors.textFaint,
+                      fontSize: 10,
+                      letterSpacing: 0.6,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (hand.length > 1)
+                  InkWell(
+                    key: const ValueKey('sort-hand'),
+                    onTap: () => game.sortHand(side),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.sort, size: 12, color: AppColors.textMuted),
+                        SizedBox(width: 3),
+                        Text(
+                          'Sort by grade',
+                          style: TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ),
           ),
           Expanded(
@@ -4789,29 +4883,145 @@ class _Hand extends StatelessWidget {
                       ),
                     ),
                   )
-                : ListView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
-                    ),
-                    children: [
+                : _FannedHand(
+                    cardWidth: cardWidth,
+                    held: hand.indexWhere((c) => game.holding == c),
+                    cards: [
                       for (final card in hand)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: _HandSlot(
-                            key: ValueKey('hand-${card.instanceId}'),
-                            game: game,
-                            card: card,
-                            guarding: guarding,
-                            width: cardWidth,
-                          ),
+                        _HandSlot(
+                          key: ValueKey('hand-${card.instanceId}'),
+                          game: game,
+                          card: card,
+                          guarding: guarding,
+                          width: cardWidth,
                         ),
                     ],
                   ),
           ),
         ],
       ),
+    );
+  }
+}
+
+/// The word a trigger is tagged with, in hand: short enough for a phone's
+/// cards.
+String triggerTagLabel(String trigger) => switch (trigger) {
+  'critical' => 'CRIT',
+  _ => trigger.toUpperCase(),
+};
+
+/// The colour a trigger is tagged in, in hand.
+Color triggerTagColour(String trigger) => switch (trigger) {
+  'critical' => AppColors.warning,
+  'draw' => const Color(0xFF6FB7FF),
+  'front' => const Color(0xFFFF9F5A),
+  'heal' => AppColors.success,
+  'over' => const Color(0xFFC49BFF),
+  _ => AppColors.textMuted,
+};
+
+/// A hand held the way a hand is held: fanned out in a shallow arc,
+/// overlapping once there are more cards than fit side by side.
+///
+/// The card under the pointer lifts out of the fan and comes to the front,
+/// as does the card picked up to be called. However far the cards overlap,
+/// at least the middle of each stays uncovered, so every card can still be
+/// tapped; past that the fan scrolls.
+class _FannedHand extends StatefulWidget {
+  const _FannedHand({
+    required this.cards,
+    required this.cardWidth,
+    this.held = -1,
+  });
+
+  final List<Widget> cards;
+  final double cardWidth;
+
+  /// The card picked up to be called, if one is.
+  final int held;
+
+  @override
+  State<_FannedHand> createState() => _FannedHandState();
+}
+
+class _FannedHandState extends State<_FannedHand> {
+  int? _hovered;
+
+  static const _gap = 6.0;
+  static const _pad = 10.0;
+
+  /// How far cards may overlap: each shows at least this share of itself
+  /// from under the next, which leaves its middle clear to tap.
+  static const _tightest = 0.62;
+
+  @override
+  Widget build(BuildContext context) {
+    final count = widget.cards.length;
+    final width = widget.cardWidth;
+    final height = width / cardAspectRatio;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final room = constraints.maxWidth - _pad * 2;
+        final step = count < 2
+            ? 0.0
+            : ((room - width) / (count - 1)).clamp(
+                width * _tightest,
+                width + _gap,
+              );
+        final span = width + step * (count - 1);
+        final middle = (count - 1) / 2;
+        // Tilt less the more cards there are, so a big hand does not fan
+        // into a circle.
+        final tilt = count < 2 ? 0.0 : (0.2 / count).clamp(0.0, 0.05);
+        final front = _hovered ?? (widget.held >= 0 ? widget.held : null);
+
+        Widget place(int i) {
+          final offset = i - middle;
+          final lifted = i == front;
+          final drop = middle == 0
+              ? 0.0
+              : (offset / middle) * (offset / middle) * 4;
+          return Positioned(
+            left: step * i,
+            top: 8 + (lifted ? -6 : drop),
+            width: width + 4,
+            height: height + 4,
+            child: MouseRegion(
+              onEnter: (_) => setState(() => _hovered = i),
+              onExit: (_) {
+                if (_hovered == i) setState(() => _hovered = null);
+              },
+              child: Transform.rotate(
+                angle: lifted ? 0 : offset * tilt,
+                alignment: Alignment.bottomCenter,
+                child: widget.cards[i],
+              ),
+            ),
+          );
+        }
+
+        final order = [
+          for (var i = 0; i < count; i += 1)
+            if (i != front) i,
+          ?front,
+        ];
+        final fan = SizedBox(
+          width: span + 4,
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [for (final i in order) place(i)],
+          ),
+        );
+        // Centred when it fits, scrolled when even the tightest fan does not.
+        return span <= room
+            ? Center(child: fan)
+            : SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: _pad),
+                child: fan,
+              );
+      },
     );
   }
 }
@@ -4839,6 +5049,10 @@ class _HandSlot extends StatelessWidget {
         ? (card.canGuard || card.isBlitz)
         : (game.isTurnOf(game.handSide) && !game.state.isOver);
 
+    return Readable(card: card, child: _slot(context, held, usable));
+  }
+
+  Widget _slot(BuildContext context, bool held, bool usable) {
     return GestureDetector(
       onTap: () {
         if (guarding) {
@@ -4887,6 +5101,30 @@ class _HandSlot extends StatelessWidget {
                   ),
                 ),
               ),
+              // A trigger says which one it is, in its colour: what it will
+              // do on a check is what decides whether to keep it in hand.
+              // Under the grade, on the side of the card a fan leaves showing.
+              if (card.trigger != null)
+                Positioned(
+                  left: 0,
+                  top: 14,
+                  child: Container(
+                    key: ValueKey('trigger-tag-${card.instanceId}'),
+                    color: triggerTagColour(card.trigger!),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: 1,
+                    ),
+                    child: Text(
+                      triggerTagLabel(card.trigger!),
+                      style: const TextStyle(
+                        fontSize: 8,
+                        color: Colors.black,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
