@@ -93,6 +93,9 @@ enum IntentKind {
 
   /// Puts away used prompt [PlaytestIntent.amount], its effect carried out.
   finishAbility,
+
+  /// Puts the asker's hand in order, by grade and then name.
+  sortHand,
 }
 
 /// One request, named and with its arguments.
